@@ -719,7 +719,7 @@ $box = 'background:#fff;border:1px solid var(--border);border-radius:var(--radiu
       <label for="batchItem">Продукт<select name="item" id="batchItem" required><?= $item_options() ?></select></label>
       <label for="batchQty">Количество (бр.)<input type="number" name="quantity" id="batchQty" min="1" step="1" required></label>
       <label for="batchDate">Дата<input type="date" name="produced_on" id="batchDate" value="<?= h($today) ?>" required></label>
-      <label for="batchNotes">Бележка <span class="dist-hint">(по желание)</span><input type="text" name="notes" id="batchNotes" maxlength="1000"></label>
+      <label for="batchNotes"><span>Бележка <span class="dist-hint">(по желание)</span></span><input type="text" name="notes" id="batchNotes" maxlength="1000"></label>
     </div>
     <button type="submit" class="btn btn--primary" style="margin-top:1rem;">+ Добави партида</button>
   </form>
@@ -813,7 +813,7 @@ $box = 'background:#fff;border:1px solid var(--border);border-radius:var(--radiu
         <input type="text" name="sample_recipient" id="allocSample" maxlength="150" placeholder="напр. училище, читалище, партньор">
       </label>
       <label for="allocDate">Дата<input type="date" name="allocated_on" id="allocDate" value="<?= h($today) ?>" required></label>
-      <label for="allocNotes">Бележка <span class="dist-hint">(по желание)</span><input type="text" name="notes" id="allocNotes" maxlength="1000"></label>
+      <label for="allocNotes"><span>Бележка <span class="dist-hint">(по желание)</span></span><input type="text" name="notes" id="allocNotes" maxlength="1000"></label>
     </div>
     <?= $lines_block('alloc', true) ?>
     <label class="admin-checkbox" id="allocShopWrap" style="margin-top:1rem;min-height:44px;">
@@ -946,7 +946,7 @@ $box = 'background:#fff;border:1px solid var(--border);border-radius:var(--radiu
         <input type="checkbox" name="payment_received" value="1" id="salePaid"> Плащането е получено
       </label>
       <label for="salePaidOn">Дата на плащане<input type="date" name="payment_received_on" id="salePaidOn" value="<?= h($today) ?>"></label>
-      <label for="saleNotes">Бележка <span class="dist-hint">(по желание)</span><input type="text" name="notes" id="saleNotes" maxlength="1000"></label>
+      <label for="saleNotes"><span>Бележка <span class="dist-hint">(по желание)</span></span><input type="text" name="notes" id="saleNotes" maxlength="1000"></label>
     </div>
     <p class="dist-hint" id="saleHeld" aria-live="polite" style="margin:1rem 0 0;">Изберете дистрибутор — в списъка с продукти остават само тези, които той има.</p>
     <button type="button" class="btn-link" id="saleUseAll" style="display:block;min-height:44px;">Попълни всичко, което дистрибуторът има</button>
@@ -1058,7 +1058,7 @@ $box = 'background:#fff;border:1px solid var(--border);border-radius:var(--radiu
     <input type="hidden" name="action" value="add_distributor">
     <div class="admin-form-grid">
       <label for="dName">Име<input type="text" name="name" id="dName" maxlength="150" required></label>
-      <label for="dEik">ЕИК / Булстат <span class="dist-hint">(отпечатва се в протокола)</span><input type="text" name="company_number" id="dEik" maxlength="20" required></label>
+      <label for="dEik"><span>ЕИК / Булстат <span class="dist-hint">(отпечатва се в протокола)</span></span><input type="text" name="company_number" id="dEik" maxlength="20" required></label>
       <label for="dContact">Лице за контакт<input type="text" name="contact_name" id="dContact" maxlength="150"></label>
       <label for="dAddress">Адрес<input type="text" name="address" id="dAddress" maxlength="255"></label>
       <label for="dEmail">Имейл<input type="email" name="email" id="dEmail" maxlength="150"></label>
