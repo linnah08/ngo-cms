@@ -299,6 +299,8 @@ final class CartRemindersJobTest extends TestCase
 
     private function begin(): void
     {
+        // The job sends nothing while the shop is off (saved_carts.php), as on an NGO without one.
+        skip_unless_modules_on('shop');
         self::$pdo->beginTransaction();
     }
 
