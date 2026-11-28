@@ -483,7 +483,7 @@ $lines_block = function (string $prefix, bool $with_price) use ($item_options): 
               . '<label for="' . $id . 'Item" style="flex:2 1 16rem;">Продукт<select name="line_item[]" id="' . $id . 'Item" data-line-item aria-describedby="' . $id . 'Hint">' . $item_options() . '</select></label>'
               . '<label for="' . $id . 'Qty" style="flex:0 1 8rem;">Брой<input type="number" name="line_qty[]" id="' . $id . 'Qty" min="1" step="1" inputmode="numeric" data-line-qty aria-describedby="' . $id . 'Hint"></label>';
         if ($with_price) {
-            $html .= '<label for="' . $id . 'Price" style="flex:0 1 9rem;" data-line-price-wrap>Цена за брой (€)'
+            $html .= '<label for="' . $id . 'Price" style="flex:0 1 12rem;" data-line-price-wrap>Цена за брой (€)'
                    . '<input type="text" inputmode="decimal" name="line_price[]" id="' . $id . 'Price" data-line-price></label>';
         }
         return $html . '<button type="button" class="btn-link" data-line-remove style="min-height:44px;">Махни реда</button>'
