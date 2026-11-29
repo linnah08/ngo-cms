@@ -87,18 +87,20 @@ final class VolunteerPageHttpTest extends TestCase
      * One request to the page. $files: $_FILES-style entries sent as receipts[].
      * Returns [status, body, location].
      */
-    private function visit(string $lang, array $get = [], array $post = [], array $files = [], bool $csrf = true, string $env = ''): array
+    private function visit(string $lang, array $get = [], array $post = [], array $files = [], bool $csrf = true, string $env = '', array $server = [], array $defines = []): array
     {
         $rel = $lang === 'en' ? 'en/volunteers/index.php' : 'dobrovolci/index.php';
         $multi = [];
         foreach (['name', 'type', 'tmp_name', 'error', 'size'] as $k) $multi[$k] = array_column($files, $k);
         $spec = ['root' => dirname(__DIR__, 2), 'rel' => $rel, 'uri' => '/' . dirname($rel) . '/', 'get' => $get,
-                 'post' => $post, 'files' => $files ? ['receipts' => $multi] : [], 'csrf' => $csrf];
+                 'post' => $post, 'files' => $files ? ['receipts' => $multi] : [], 'csrf' => $csrf, 'server' => $server, 'defines' => $defines];
         $code = <<<'PHP'
 $s = json_decode($argv[1], true);
 $_SERVER['DOCUMENT_ROOT'] = $s['root']; $_SERVER['REQUEST_URI'] = $s['uri']; $_SERVER['HTTP_HOST'] = 'localhost';
 $_SERVER['REQUEST_METHOD'] = ($s['post'] || $s['files']) ? 'POST' : 'GET'; $_SERVER['REMOTE_ADDR'] = '127.0.0.1';
 $_GET = $s['get']; $_POST = $s['post']; $_FILES = $s['files'];
+foreach ($s['server'] as $k => $v) $_SERVER[$k] = $v;
+foreach ($s['defines'] as $k => $v) define($k, $v);
 define('MAIL_DISABLED', true);
 session_id('phpunit' . bin2hex(random_bytes(8)));
 require $s['root'] . '/config.php';
@@ -249,6 +251,62 @@ PHP;
             proc_terminate($server, 9);
             if (!empty($st['pid'])) @exec('kill -9 ' . (int) $st['pid'] . ' 2>/dev/null');
         }
+    }
+
+    public function test_too_large_upload_is_explained(): void
+    {
+        $v = $this->volunteer(iban: self::IBAN);
+        // What PHP leaves when the body is over post_max_size: no fields, no files.
+        [$code, $body] = $this->visit('bg', ['k' => $v['token']], csrf: false, server: ['REQUEST_METHOD' => 'POST', 'CONTENT_LENGTH' => (string) (500 * 1024 * 1024)]);
+        $this->assertSame(413, $code);
+        $this->assertStringContainsString('твърде големи', $body);
+        $this->assertStringNotContainsString('отворена твърде дълго', $body);
+    }
+
+    public function test_photo_over_the_server_limit_names_the_file(): void
+    {
+        $v = $this->volunteer(iban: self::IBAN);
+        $big = ['name' => 'golyama.jpg', 'type' => 'image/jpeg', 'tmp_name' => '', 'error' => UPLOAD_ERR_INI_SIZE, 'size' => 0];
+        [$code, $body] = $this->visit('bg', ['k' => $v['token']], ['case_id' => (string) $v['case']], [$big]);
+        $this->assertSame(422, $code);
+        $this->assertStringContainsString('golyama.jpg', $body);
+        $this->assertStringContainsString('голяма', $body);
+    }
+
+    public function test_same_form_sent_twice_makes_one_report(): void
+    {
+        $v = $this->volunteer(iban: self::IBAN);
+        $post = ['case_id' => (string) $v['case'], 'form_key' => str_repeat('ab', 16)];
+        [$first] = $this->visit('bg', ['k' => $v['token']], $post, [$this->jpeg()]);
+        [$second] = $this->visit('bg', ['k' => $v['token']], $post, [$this->jpeg()]);
+        $this->assertSame(302, $first);
+        $this->assertSame(302, $second, 'the second tap lands on the same confirmation');
+        $this->assertCount(1, $this->reports($v['id']));
+    }
+
+    public function test_form_carries_a_key_and_shrinks_photos(): void
+    {
+        $v = $this->volunteer();
+        [, $body] = $this->visit('bg', ['k' => $v['token']]);
+        $this->assertMatchesRegularExpression('/name="form_key" value="[0-9a-f]{32}"/', $body);
+        $this->assertStringContainsString('data-shrink-photos', $body);
+    }
+
+    public function test_page_has_no_google_tags(): void
+    {
+        $v = $this->volunteer();
+        [$code, $body] = $this->visit('bg', ['k' => $v['token']], defines: ['GTM_ID' => 'GTM-TEST1', 'GA4_ID' => 'G-TEST1']);
+        $this->assertSame(200, $code);
+        $this->assertStringNotContainsString('googletagmanager', $body);
+        $this->assertStringNotContainsString($v['token'], substr($body, 0, (int) strpos($body, '<main')) , 'the link is not in the head');
+    }
+
+    public function test_after_submit_lets_the_browser_go_before_reading(): void
+    {
+        $src = (string) file_get_contents(dirname(__DIR__, 2) . '/includes/volunteer_page.php');
+        $fn = substr($src, strpos($src, 'function volunteer_page_after_submit'));
+        $this->assertLessThan(strpos($fn, 'fastcgi_finish_request'), strpos($fn, 'session_write_close'));
+        $this->assertStringContainsString('litespeed_finish_request', $fn);
     }
 
     public function test_sent_number_of_someone_else_is_not_shown(): void

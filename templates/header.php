@@ -79,9 +79,12 @@ $en_href = $lang === 'en' ? $current_path : _switch_lang($current_path, 'bg');
   <!-- Favicon -->
   <link rel="icon" href="<?= favicon_url() ?>">
 
-  <?php $__gtm = defined('GTM_ID') ? GTM_ID : ''; ?>
-  <?php $__ads = defined('GOOGLE_ADS_ID') ? GOOGLE_ADS_ID : ''; ?>
-  <?php $__ga4 = defined('GA4_ID') ? GA4_ID : ''; ?>
+  <?php // A page whose address is a secret (a volunteer's personal link) sets
+        // $page_no_tracking: no Google tag ever sees its URL. ?>
+  <?php $__track = empty($page_no_tracking); ?>
+  <?php $__gtm = $__track && defined('GTM_ID') ? GTM_ID : ''; ?>
+  <?php $__ads = $__track && defined('GOOGLE_ADS_ID') ? GOOGLE_ADS_ID : ''; ?>
+  <?php $__ga4 = $__track && defined('GA4_ID') ? GA4_ID : ''; ?>
   <?php $__ads_label = defined('GOOGLE_ADS_PURCHASE_LABEL') ? GOOGLE_ADS_PURCHASE_LABEL : ''; ?>
   <?php $__consent = ($_COOKIE['om_cookie_consent'] ?? '') === 'all'; ?>
   <?php if ($__gtm !== '' || $__ads !== '' || $__ga4 !== ''): ?>

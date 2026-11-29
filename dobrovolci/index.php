@@ -20,6 +20,7 @@ $page_title       = $lang === 'en' ? 'Volunteer expenses' : 'Разходи на
 $page_description = $lang === 'en' ? 'Send photos of your receipts.' : 'Изпрати снимки на касовите бележки.';
 // A personal link: never indexed, never passed on in the Referer header.
 $page_head_extra  = '<meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer">';
+$page_no_tracking = true;   // the address carries the volunteer's personal link
 
 require $_SERVER['DOCUMENT_ROOT'] . '/templates/header.php';
 if ($view['status'] === 404) {

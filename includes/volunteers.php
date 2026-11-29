@@ -123,11 +123,11 @@ function volunteer_case_remaining(PDO $pdo, array $case): float
  *
  * @return array{id:int, number:int}
  */
-function volunteer_report_create(PDO $pdo, int $volunteer_id, int $case_id): array
+function volunteer_report_create(PDO $pdo, int $volunteer_id, int $case_id, ?string $form_key = null): array
 {
     $number = document_sequence_next($pdo, 'volunteer_expense_report');
-    $pdo->prepare('INSERT INTO volunteer_reports (number, volunteer_id, case_id) VALUES (?, ?, ?)')
-        ->execute([$number, $volunteer_id, $case_id]);
+    $pdo->prepare('INSERT INTO volunteer_reports (number, volunteer_id, case_id, form_key) VALUES (?, ?, ?, ?)')
+        ->execute([$number, $volunteer_id, $case_id, $form_key]);
     return ['id' => (int) $pdo->lastInsertId(), 'number' => $number];
 }
 
@@ -276,20 +276,45 @@ function volunteer_guide_email(string $volunteer_name, string $case_name, string
 }
 
 /**
- * Mark reports as reimbursed. Reports already reimbursed are skipped. With
+ * Numbers of the given unreimbursed reports that can't be reimbursed yet: a
+ * row still without an amount (being read, or „попълни ръчно“) or nothing to pay.
+ *
+ * @return int[]
+ */
+function volunteer_reports_incomplete(PDO $pdo, array $report_ids): array
+{
+    $ids = array_values(array_unique(array_filter(array_map('intval', $report_ids), fn($i) => $i > 0)));
+    if (!$ids) return [];
+    $in = implode(',', array_fill(0, count($ids), '?'));
+    $st = $pdo->prepare("SELECT r.number FROM volunteer_reports r
+                          WHERE r.id IN ($in) AND r.status = 'submitted'
+                            AND (EXISTS (SELECT 1 FROM volunteer_expenses x WHERE x.report_id = r.id AND x.amount IS NULL)
+                                 OR (SELECT COALESCE(SUM(e.amount), 0) FROM volunteer_expenses e WHERE e.report_id = r.id) <= 0)
+                          ORDER BY r.number");
+    $st->execute($ids);
+    return array_map('intval', $st->fetchAll(PDO::FETCH_COLUMN));
+}
+
+/**
+ * Mark reports as reimbursed. Reports already reimbursed, or with a row still
+ * missing its amount, or with nothing to pay, are skipped. Reports already reimbursed are skipped. With
  * $notify, each volunteer gets one email listing their reports and the total.
  * $mailer(to, subject, body_html): bool — tests pass a fake; default send_mail.
  * Returns how many reports changed.
  */
-function volunteer_reports_mark_reimbursed(PDO $pdo, array $report_ids, int $admin_id, bool $notify = true, ?callable $mailer = null): int
+function volunteer_reports_mark_reimbursed(PDO $pdo, array $report_ids, int $admin_id, bool $notify = true, ?callable $mailer = null, ?int &$mailed = null): int
 {
+    $mailed = 0;
     $ids = array_values(array_unique(array_filter(array_map('intval', $report_ids), fn($i) => $i > 0)));
     if (!$ids) return 0;
     $in = implode(',', array_fill(0, count($ids), '?'));
     $st = $pdo->prepare("SELECT r.id, r.number, r.volunteer_id, v.name, v.email,
                                 (SELECT COALESCE(SUM(e.amount), 0) FROM volunteer_expenses e WHERE e.report_id = r.id) AS total
                            FROM volunteer_reports r JOIN volunteers v ON v.id = r.volunteer_id
-                          WHERE r.id IN ($in) AND r.status = 'submitted' ORDER BY r.number");
+                          WHERE r.id IN ($in) AND r.status = 'submitted'
+                            AND NOT EXISTS (SELECT 1 FROM volunteer_expenses x WHERE x.report_id = r.id AND x.amount IS NULL)
+                          HAVING total > 0
+                          ORDER BY r.number");
     $st->execute($ids);
     $rows = $st->fetchAll(PDO::FETCH_ASSOC);
     if (!$rows) return 0;
@@ -316,7 +341,7 @@ function volunteer_reports_mark_reimbursed(PDO $pdo, array $report_ids, int $adm
             if (!filter_var($v['email'], FILTER_VALIDATE_EMAIL)) continue;
             $mail = volunteer_reimbursed_email($v['name'], $v['reports']);
             try {
-                $mailer($v['email'], $mail['subject'], $mail['body']);
+                if ($mailer($v['email'], $mail['subject'], $mail['body'])) $mailed++;
             } catch (Throwable $e) {
                 error_log('volunteer reimbursed mail: ' . $e->getMessage());
             }

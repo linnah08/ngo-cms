@@ -31,6 +31,9 @@ const VOLUNTEER_RECEIPT_TYPES = [
 function volunteer_receipt_validate(array $file): ?string
 {
     $name = (string) ($file['name'] ?? 'снимката');
+    if (in_array($file['error'] ?? null, [UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE], true)) {
+        return '„' . $name . '“ е твърде голяма за изпращане. Снимай бележката отново или изпрати по-малка снимка.';
+    }
     if (($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK || !is_file((string) ($file['tmp_name'] ?? ''))) {
         return '„' . $name . '“ не се качи докрай. Опитай пак.';
     }
@@ -97,7 +100,9 @@ TXT;
 }
 
 /**
- * Turn Claude's reply text into receipts. Null when nothing usable is in it.
+ * Turn Claude's reply text into receipts. Null when the reply holds no
+ * receipt at all. A receipt whose amount can't be read is kept with amount
+ * null, so the admin sees a row to fill in rather than a receipt gone missing.
  *
  * @return ?list<array{date:?string, amount:?float, category:string, description:string, receipt_ref:?string}>
  */
@@ -110,9 +115,7 @@ function volunteer_receipt_parse_response(string $text): ?array
     $out = [];
     foreach ($items as $it) {
         if (!is_array($it)) continue;
-        $amount = $it['amount'] ?? null;
-        if (is_string($amount)) $amount = str_replace([' ', ','], ['', '.'], $amount);
-        if (!is_numeric($amount) || (float) $amount <= 0) continue;
+        $amount = volunteer_receipt_amount($it['amount'] ?? null);
         $date = is_string($it['date'] ?? null) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $it['date'])
             && checkdate((int) substr($it['date'], 5, 2), (int) substr($it['date'], 8, 2), (int) substr($it['date'], 0, 4))
             ? $it['date'] : null;
@@ -120,13 +123,30 @@ function volunteer_receipt_parse_response(string $text): ?array
         $ref = $it['receipt_ref'] ?? null;
         $out[] = [
             'date'        => $date,
-            'amount'      => round((float) $amount, 2),
+            'amount'      => $amount,
             'category'    => $cat,
             'description' => mb_substr(trim((string) ($it['description'] ?? '')), 0, 255),
             'receipt_ref' => is_scalar($ref) && trim((string) $ref) !== '' ? mb_substr(trim((string) $ref), 0, 100) : null,
         ];
     }
     return $out ?: null;
+}
+
+/** A receipt amount in euro: "80,63", "1.234,56", "1 234.56" → float; null if unreadable or implausible. */
+function volunteer_receipt_amount(mixed $raw): ?float
+{
+    if (is_string($raw)) {
+        $raw = preg_replace('/[\s\x{00A0}€]/u', '', $raw);
+        if (str_contains($raw, ',') && str_contains($raw, '.')) {
+            // The later separator is the decimal one.
+            $raw = strrpos($raw, ',') > strrpos($raw, '.') ? str_replace(['.', ','], ['', '.'], $raw) : str_replace(',', '', $raw);
+        } else {
+            $raw = str_replace(',', '.', $raw);
+        }
+    }
+    if (!is_numeric($raw)) return null;
+    $v = round((float) $raw, 2);
+    return $v > 0 && $v < 100000 ? $v : null;
 }
 
 /**
@@ -180,79 +200,112 @@ function volunteer_receipt_http(array $payload): ?string
     return $body;
 }
 
+const VOLUNTEER_RECEIPT_MAX_ATTEMPTS = 3;
+/** A claim older than this is taken to be a reader that died; the cron may retake it. */
+const VOLUNTEER_RECEIPT_CLAIM_MINUTES = 15;
+
 /**
- * Read one expense row's photo and fill it in. Returns the row's new
- * read_status: 'read', 'failed' or 'manual' (no Claude key).
+ * Read one expense row's photo and fill it in. Returns the row's read_status
+ * afterwards: 'read', 'failed', 'manual' (no Claude key), 'pending' (Claude
+ * was busy — the cron job tries again, up to 3 times) or, when another reader
+ * holds the row or the admin already filled it in, that row's status untouched.
+ *
+ * The row is claimed first ('reading'), so the after-submit reader and the
+ * cron job never both read one photo; every write checks the claim, so a late
+ * answer never overwrites what the admin entered.
  */
 function volunteer_receipt_read(PDO $pdo, int $expense_id, ?callable $http = null): string
 {
+    $current = static function () use ($pdo, $expense_id): string {
+        $st = $pdo->prepare('SELECT read_status FROM volunteer_expenses WHERE id = ?');
+        $st->execute([$expense_id]);
+        return (string) $st->fetchColumn();
+    };
+    $claim = $pdo->prepare("UPDATE volunteer_expenses SET read_status = 'reading', read_claimed_at = NOW(), read_attempts = read_attempts + 1
+                             WHERE id = ? AND (read_status = 'pending'
+                                   OR (read_status = 'reading' AND read_claimed_at < NOW() - INTERVAL " . VOLUNTEER_RECEIPT_CLAIM_MINUTES . " MINUTE))");
+    $claim->execute([$expense_id]);
+    if ($claim->rowCount() < 1) return $current();
+
     $st = $pdo->prepare('SELECT * FROM volunteer_expenses WHERE id = ?');
     $st->execute([$expense_id]);
     $row = $st->fetch(PDO::FETCH_ASSOC);
-    if (!$row) return 'failed';
+    $finish = static function (string $status) use ($pdo, $expense_id): string {
+        $pdo->prepare("UPDATE volunteer_expenses SET read_status = ?, read_claimed_at = NULL WHERE id = ? AND read_status = 'reading'")
+            ->execute([$status, $expense_id]);
+        return $status;
+    };
 
-    $set = $pdo->prepare('UPDATE volunteer_expenses SET read_status = ? WHERE id = ?');
-    if (!claude_is_configured()) {
-        $set->execute(['manual', $expense_id]);
-        return 'manual';
-    }
-    $abs   = volunteer_receipt_abs_path((string) $row['photo_path']);
-    $image = $abs ? volunteer_receipt_image_for_api($abs) : null;
-    if (!$image) {
-        $set->execute(['failed', $expense_id]);
-        return 'failed';
-    }
-
-    $payload = [
-        'model'      => 'claude-haiku-4-5-20251001',
-        'max_tokens' => 800,
-        'system'     => volunteer_receipt_system_prompt(),
-        'messages'   => [[
-            'role'    => 'user',
-            'content' => [
-                ['type' => 'image', 'source' => ['type' => 'base64', 'media_type' => $image[0], 'data' => $image[1]]],
-                ['type' => 'text', 'text' => 'Прочети бележките на снимката.'],
-            ],
-        ]],
-    ];
-    $body = ($http ?? 'volunteer_receipt_http')($payload);
-    $text = '';
-    $data = is_string($body) ? json_decode($body, true) : null;
-    foreach ((is_array($data) ? ($data['content'] ?? []) : []) as $block) {
-        if (($block['type'] ?? '') === 'text') $text .= (string) $block['text'];
-    }
-    $receipts = volunteer_receipt_parse_response($text);
-    if (!$receipts) {
-        $set->execute(['failed', $expense_id]);
-        return 'failed';
-    }
-
-    $pdo->beginTransaction();
     try {
+        if (!claude_is_configured()) return $finish('manual');
+        $abs   = volunteer_receipt_abs_path((string) $row['photo_path']);
+        $image = $abs ? volunteer_receipt_image_for_api($abs) : null;
+        if (!$image) return $finish('failed');
+
+        $payload = [
+            'model'      => 'claude-haiku-4-5-20251001',
+            'max_tokens' => 800,
+            'system'     => volunteer_receipt_system_prompt(),
+            'messages'   => [[
+                'role'    => 'user',
+                'content' => [
+                    ['type' => 'image', 'source' => ['type' => 'base64', 'media_type' => $image[0], 'data' => $image[1]]],
+                    ['type' => 'text', 'text' => 'Прочети бележките на снимката.'],
+                ],
+            ]],
+        ];
+        $body = ($http ?? 'volunteer_receipt_http')($payload);
+        if (!is_string($body)) {
+            // Claude busy or unreachable: try again later, but not forever.
+            return $finish((int) $row['read_attempts'] >= VOLUNTEER_RECEIPT_MAX_ATTEMPTS ? 'failed' : 'pending');
+        }
+        $text = '';
+        $data = json_decode($body, true);
+        foreach ((is_array($data) ? ($data['content'] ?? []) : []) as $block) {
+            if (($block['type'] ?? '') === 'text') $text .= (string) $block['text'];
+        }
+        $receipts = volunteer_receipt_parse_response($text);
+        if (!$receipts) return $finish('failed');
+
+        $pdo->beginTransaction();
         $upd = $pdo->prepare("UPDATE volunteer_expenses
-                                 SET expense_date = ?, amount = ?, category = ?, description = ?, receipt_ref = ?, read_status = 'read'
-                               WHERE id = ? AND read_status = 'pending'");
-        $ins = $pdo->prepare("INSERT INTO volunteer_expenses
+                                 SET expense_date = ?, amount = ?, category = ?, description = ?, receipt_ref = ?, read_status = ?, read_claimed_at = NULL
+                               WHERE id = ? AND read_status = 'reading'");
+        $ins = $pdo->prepare('INSERT INTO volunteer_expenses
                                 (report_id, photo_path, expense_date, amount, category, description, receipt_ref, read_status)
-                              VALUES (?, ?, ?, ?, ?, ?, ?, 'read')");
+                              VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
         foreach ($receipts as $i => $r) {
-            $vals = [$r['date'], $r['amount'], $r['category'], $r['description'], $r['receipt_ref']];
-            if ($i === 0) $upd->execute([...$vals, $expense_id]);
-            else $ins->execute([(int) $row['report_id'], (string) $row['photo_path'], ...$vals]);
+            $vals = [$r['date'], $r['amount'], $r['category'], $r['description'], $r['receipt_ref'], $r['amount'] === null ? 'failed' : 'read'];
+            if ($i === 0) {
+                $upd->execute([...$vals, $expense_id]);
+                if ($upd->rowCount() < 1) { $pdo->rollBack(); return $current(); }   // the admin got there first
+            } else {
+                $ins->execute([(int) $row['report_id'], (string) $row['photo_path'], ...$vals]);
+            }
         }
         $pdo->commit();
+        return $receipts[0]['amount'] === null ? 'failed' : 'read';
     } catch (Throwable $e) {
-        $pdo->rollBack();
-        throw $e;
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        error_log('volunteer receipt ' . $expense_id . ': ' . $e->getMessage());
+        return $finish('failed');
     }
-    return 'read';
 }
 
-/** Read up to $max rows still waiting (the cron job's retry). Returns how many were tried. */
+/** Read up to $max rows still waiting, or whose reader died (the cron job). Returns how many were tried. */
 function volunteer_receipts_read_pending(PDO $pdo, int $max = 20, ?callable $http = null): int
 {
-    $ids = $pdo->query("SELECT id FROM volunteer_expenses WHERE read_status = 'pending' ORDER BY id LIMIT " . max(1, $max))
+    $ids = $pdo->query("SELECT id FROM volunteer_expenses
+                         WHERE read_status = 'pending'
+                            OR (read_status = 'reading' AND read_claimed_at < NOW() - INTERVAL " . VOLUNTEER_RECEIPT_CLAIM_MINUTES . " MINUTE)
+                         ORDER BY id LIMIT " . max(1, $max))
                ->fetchAll(PDO::FETCH_COLUMN);
-    foreach ($ids as $id) volunteer_receipt_read($pdo, (int) $id, $http);
+    foreach ($ids as $id) {
+        try {
+            volunteer_receipt_read($pdo, (int) $id, $http);
+        } catch (Throwable $e) {
+            error_log('volunteer receipts cron, row ' . $id . ': ' . $e->getMessage());
+        }
+    }
     return count($ids);
 }

@@ -144,7 +144,19 @@ final class VolunteerReceiptsTest extends TestCase
     {
         $this->assertNull(volunteer_receipt_parse_response('Не мога да прочета бележката.'));
         $this->assertNull(volunteer_receipt_parse_response('[]'));
-        $this->assertNull(volunteer_receipt_parse_response('[{"description":"няма сума"}]'));
+    }
+
+    public function test_receipt_without_readable_amount_is_kept_for_manual_entry(): void
+    {
+        $out = volunteer_receipt_parse_response('[{"description":"няма сума"}]');
+        $this->assertCount(1, $out);
+        $this->assertNull($out[0]['amount']);
+    }
+
+    public function test_parse_thousands_and_huge_amounts(): void
+    {
+        $out = volunteer_receipt_parse_response('[{"amount":"1.234,56"},{"amount":"1 234.56"},{"amount":1234567},{"amount":-3}]');
+        $this->assertSame([1234.56, 1234.56, null, null], array_column($out, 'amount'));
     }
 
     public function test_bad_date_is_dropped_not_kept(): void
@@ -190,16 +202,83 @@ final class VolunteerReceiptsTest extends TestCase
         $this->assertSame($rows[0]['photo_path'], $rows[1]['photo_path']);
     }
 
-    public function test_read_failure_marks_failed(): void
+    public function test_unreadable_reply_marks_failed(): void
     {
         setting_set('claude_api_key', 'test-key');
         $id = $this->pending_expense();
-        $this->assertSame('failed', volunteer_receipt_read($this->pdo(), $id, fn(array $p) => null));
+        $this->assertSame('failed', volunteer_receipt_read($this->pdo(), $id, $this->claude_reply('не виждам бележка')));
         $this->assertSame('failed', $this->row($id)['read_status']);
         $this->assertNull($this->row($id)['amount']);
+    }
 
-        $id2 = $this->pending_expense();
-        $this->assertSame('failed', volunteer_receipt_read($this->pdo(), $id2, $this->claude_reply('не виждам бележка')));
+    public function test_temporary_failure_stays_pending_then_fails_after_three_tries(): void
+    {
+        setting_set('claude_api_key', 'test-key');
+        $id = $this->pending_expense();
+        $busy = fn(array $p) => null;   // timeout / 429 / 529
+        $this->assertSame('pending', volunteer_receipt_read($this->pdo(), $id, $busy));
+        $this->assertSame(1, (int) $this->row($id)['read_attempts']);
+        $this->assertSame('pending', volunteer_receipt_read($this->pdo(), $id, $busy));
+        $this->assertSame('failed', volunteer_receipt_read($this->pdo(), $id, $busy));
+    }
+
+    public function test_one_unreadable_of_two_becomes_a_manual_row(): void
+    {
+        setting_set('claude_api_key', 'test-key');
+        $id = $this->pending_expense();
+        volunteer_receipt_read($this->pdo(), $id, $this->claude_reply('[{"date":"2026-11-29","amount":5,"category":"food","description":"x"},{"description":"размазана"}]'));
+        $report = (int) $this->row($id)['report_id'];
+        $rows = $this->pdo()->query("SELECT amount, read_status FROM volunteer_expenses WHERE report_id = $report ORDER BY id")->fetchAll(PDO::FETCH_ASSOC);
+        $this->assertSame([['amount' => '5.00', 'read_status' => 'read'], ['amount' => null, 'read_status' => 'failed']], $rows);
+    }
+
+    public function test_row_claimed_by_another_reader_is_not_read_again(): void
+    {
+        setting_set('claude_api_key', 'test-key');
+        $id = $this->pending_expense();
+        $this->pdo()->exec("UPDATE volunteer_expenses SET read_status = 'reading', read_claimed_at = NOW() WHERE id = $id");
+        $called = false;
+        volunteer_receipt_read($this->pdo(), $id, function (array $p) use (&$called) { $called = true; return null; });
+        $this->assertFalse($called);
+        $this->assertSame('reading', $this->row($id)['read_status']);
+    }
+
+    public function test_read_pending_retakes_a_stale_claim_only(): void
+    {
+        setting_set('claude_api_key', 'test-key');
+        $fresh = $this->pending_expense();
+        $stale = $this->pending_expense();
+        $this->pdo()->exec("UPDATE volunteer_expenses SET read_status = 'reading', read_claimed_at = NOW() WHERE id = $fresh");
+        $this->pdo()->exec("UPDATE volunteer_expenses SET read_status = 'reading', read_claimed_at = NOW() - INTERVAL 1 HOUR WHERE id = $stale");
+        volunteer_receipts_read_pending($this->pdo(), 50, $this->claude_reply('[{"date":"2026-11-29","amount":4,"category":"food","description":"x"}]'));
+        $this->assertSame('reading', $this->row($fresh)['read_status']);
+        $this->assertSame('read', $this->row($stale)['read_status']);
+    }
+
+    public function test_read_pending_goes_on_after_a_row_throws(): void
+    {
+        setting_set('claude_api_key', 'test-key');
+        $bad  = $this->pending_expense();
+        $good = $this->pending_expense();
+        $http = function (array $p) use ($bad) {
+            static $n = 0;
+            if ($n++ === 0) throw new RuntimeException('boom');
+            return json_encode(['content' => [['type' => 'text', 'text' => '[{"date":"2026-11-29","amount":4,"category":"food","description":"x"}]']]]);
+        };
+        $this->pdo()->exec("UPDATE volunteer_expenses SET read_status = 'edited' WHERE read_status = 'pending' AND id NOT IN ($bad, $good)");
+        volunteer_receipts_read_pending($this->pdo(), 50, $http);
+        $this->assertSame('failed', $this->row($bad)['read_status']);
+        $this->assertSame('read', $this->row($good)['read_status']);
+    }
+
+    public function test_late_result_never_overwrites_an_admin_edit(): void
+    {
+        setting_set('claude_api_key', 'test-key');
+        $id = $this->pending_expense();
+        $this->pdo()->exec("UPDATE volunteer_expenses SET read_status = 'edited', amount = 9 WHERE id = $id");
+        volunteer_receipt_read($this->pdo(), $id, $this->claude_reply('не виждам'));
+        $this->assertSame('edited', $this->row($id)['read_status']);
+        $this->assertSame('9.00', $this->row($id)['amount']);
     }
 
     public function test_without_key_marks_manual(): void

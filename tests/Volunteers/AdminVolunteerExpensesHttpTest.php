@@ -162,11 +162,72 @@ final class AdminVolunteerExpensesHttpTest extends TestCase
         $case = volunteer_case_create(self::$pdo, 'Х Х.', $v['id']);
         $r1 = volunteer_report_create(self::$pdo, $v['id'], $case);
         $r2 = volunteer_report_create(self::$pdo, $v['id'], $case);
+        $ins = self::$pdo->prepare("INSERT INTO volunteer_expenses (report_id, photo_path, amount, read_status) VALUES (?, 'x.jpg', 2, 'read')");
+        $ins->execute([$r1['id']]);
+        $ins->execute([$r2['id']]);
         $sent = [];
         $this->assertSame(2, volunteer_reports_mark_reimbursed(self::$pdo, [$r1['id'], $r2['id']], 0, true, $mailer));
         $this->assertCount(1, $sent);
         $this->assertStringContainsString(volunteer_report_number_label($r1['number']), $sent[0][1]);
         $this->assertStringContainsString(volunteer_report_number_label($r2['number']), $sent[0][1]);
+    }
+
+    private function messages(array $r, string $type): string
+    {
+        return implode(' ', array_map(fn($f) => $f['message'], array_filter($r['flash'], fn($f) => $f['type'] === $type)));
+    }
+
+    public function test_reimburse_skips_reports_with_unread_rows_and_says_which(): void
+    {
+        $a = $this->report(['10.00', '5.00']);
+        self::$pdo->exec("UPDATE volunteer_expenses SET amount = NULL, read_status = 'failed' WHERE id = " . $a['rows'][1]);
+        $res = run_admin_page('admin/volunteer-expenses.php', ['action' => 'reimburse', 'ids' => [(string) $a['report']]]);
+        $this->assertSame('submitted', self::$pdo->query('SELECT status FROM volunteer_reports WHERE id = ' . $a['report'])->fetchColumn());
+        $this->assertStringContainsString('№ ' . volunteer_report_number_label($a['number']), $this->messages($res, 'error'));
+    }
+
+    public function test_reimburse_skips_zero_total(): void
+    {
+        $a = $this->report([]);
+        $this->assertSame(0, volunteer_reports_mark_reimbursed(self::$pdo, [$a['report']], 0, false));
+        $this->assertSame('submitted', self::$pdo->query('SELECT status FROM volunteer_reports WHERE id = ' . $a['report'])->fetchColumn());
+    }
+
+    public function test_nothing_changed_does_not_claim_an_email(): void
+    {
+        $a = $this->report(['10.00']);
+        volunteer_reports_mark_reimbursed(self::$pdo, [$a['report']], 0, false);
+        $res = run_admin_page('admin/volunteer-expenses.php', ['action' => 'reimburse', 'ids' => [(string) $a['report']]]);
+        $this->assertStringNotContainsString('получи', $this->messages($res, 'success'));
+        $this->assertStringNotContainsString('получиха', $this->messages($res, 'success'));
+    }
+
+    public function test_delete_row_removes_it_and_its_unused_photo(): void
+    {
+        $tmp = tempnam(sys_get_temp_dir(), 'rd');
+        imagejpeg(imagecreatetruecolor(2, 2), $tmp);
+        $path = volunteer_receipt_store(['tmp_name' => $tmp, 'name' => 'b.jpg'], 2026);
+        self::$files[] = $tmp;
+        $r = $this->report(['3.00', '4.00']);
+        self::$pdo->prepare('UPDATE volunteer_expenses SET photo_path = ? WHERE report_id = ?')->execute([$path, $r['report']]);
+        $abs = dirname(__DIR__, 2) . '/' . $path;
+
+        run_admin_page('admin/volunteer-expenses.php', ['action' => 'delete_row', 'expense_id' => (string) $r['rows'][0]]);
+        $this->assertFalse(self::$pdo->query('SELECT id FROM volunteer_expenses WHERE id = ' . $r['rows'][0])->fetchColumn());
+        $this->assertFileExists($abs, 'the other row still uses the photo');
+
+        run_admin_page('admin/volunteer-expenses.php', ['action' => 'delete_row', 'expense_id' => (string) $r['rows'][1]]);
+        $this->assertFileDoesNotExist($abs);
+    }
+
+    public function test_rows_of_a_reimbursed_report_are_locked(): void
+    {
+        $r = $this->report(['5.00']);
+        volunteer_reports_mark_reimbursed(self::$pdo, [$r['report']], 0, false);
+        $res = run_admin_page('admin/volunteer-expenses.php', ['action' => 'edit_row', 'expense_id' => (string) $r['rows'][0],
+            'expense_date' => '', 'amount' => '99', 'category' => 'food', 'description' => '', 'funding_source' => '']);
+        $this->assertSame('5.00', self::$pdo->query('SELECT amount FROM volunteer_expenses WHERE id = ' . $r['rows'][0])->fetchColumn());
+        $this->assertNotSame('', $this->messages($res, 'error'));
     }
 
     public function test_reimbursed_email_has_reference_and_total(): void

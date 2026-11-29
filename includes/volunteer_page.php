@@ -54,6 +54,14 @@ function volunteer_page_process(PDO $pdo, string $lang): array
     $old    = ['case_id' => '', 'iban' => ''];
 
     if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
+        // Over post_max_size PHP drops every field and file, CSRF token included:
+        // say what happened instead of "the page was open too long".
+        if (!$_POST && !$_FILES && (int) ($_SERVER['CONTENT_LENGTH'] ?? 0) > 0) {
+            return ['status' => 413] + volunteer_page_view($pdo, $vol, $cases, $token, [
+                volunteer_page_t($lang, 'Снимките са твърде големи, за да се изпратят наведнъж. Изпрати по-малко снимки в един отчет или ги снимай отново.',
+                    'The photos are too large to send at once. Send fewer photos per report or take them again.'),
+            ], null, $old);
+        }
         if (!csrf_verify()) {
             return ['status' => 400] + volunteer_page_view($pdo, $vol, $cases, $token, [
                 volunteer_page_t($lang, 'Страницата беше отворена твърде дълго. Опитай пак.', 'The page was open too long. Please try again.'),
@@ -65,6 +73,10 @@ function volunteer_page_process(PDO $pdo, string $lang): array
                 volunteer_page_t($lang, 'Изпрати твърде много отчети за кратко време. Опитай пак след час.', 'Too many reports in a short time. Please try again in an hour.'),
             ], null, $old);
         }
+
+        $form_key = is_string($_POST['form_key'] ?? null) && preg_match('/^[0-9a-f]{32}$/', $_POST['form_key']) ? $_POST['form_key'] : null;
+        $already  = $form_key !== null ? volunteer_report_by_form_key($pdo, (int) $vol['id'], $form_key) : null;
+        if ($already !== null) volunteer_page_redirect_sent($token, $already, $lang);
 
         $case_id = (int) ($_POST['case_id'] ?? 0);
         $old['case_id'] = (string) $case_id;
@@ -98,7 +110,7 @@ function volunteer_page_process(PDO $pdo, string $lang): array
             $stored = [];
             try {
                 $pdo->beginTransaction();
-                $report = volunteer_report_create($pdo, (int) $vol['id'], (int) $case['id']);
+                $report = volunteer_report_create($pdo, (int) $vol['id'], (int) $case['id'], $form_key);
                 $ins = $pdo->prepare('INSERT INTO volunteer_expenses (report_id, photo_path) VALUES (?, ?)');
                 foreach ($files as $f) {
                     $path = volunteer_receipt_store($f, (int) date('Y'));
@@ -112,6 +124,9 @@ function volunteer_page_process(PDO $pdo, string $lang): array
             } catch (Throwable $e) {
                 if ($pdo->inTransaction()) $pdo->rollBack();
                 foreach ($stored as $p) @unlink(dirname(__DIR__) . '/' . $p);
+                // The same form sent twice at once: the other request saved it.
+                $already = $form_key !== null ? volunteer_report_by_form_key($pdo, (int) $vol['id'], $form_key) : null;
+                if ($already !== null) volunteer_page_redirect_sent($token, $already, $lang);
                 error_log('volunteer submit: ' . $e->getMessage());
                 return ['status' => 500] + volunteer_page_view($pdo, $vol, $cases, $token, [
                     volunteer_page_t($lang, 'Нещо се обърка и отчетът не е записан. Опитай пак след малко.', 'Something went wrong and the report was not saved. Please try again shortly.'),
@@ -147,14 +162,40 @@ function volunteer_page_view(PDO $pdo, array $vol, array $cases, string $token, 
             'old' => $old, 'reports' => $st->fetchAll(PDO::FETCH_ASSOC)];
 }
 
+/** The number of the report this form already created, or null. */
+function volunteer_report_by_form_key(PDO $pdo, int $volunteer_id, string $form_key): ?int
+{
+    $st = $pdo->prepare('SELECT number FROM volunteer_reports WHERE volunteer_id = ? AND form_key = ?');
+    $st->execute([$volunteer_id, $form_key]);
+    $n = $st->fetchColumn();
+    return $n === false ? null : (int) $n;
+}
+
+function volunteer_page_sent_url(string $token, int $number, string $lang): string
+{
+    return ($lang === 'en' ? '/en/volunteers/' : '/dobrovolci/') . '?k=' . rawurlencode($token) . '&sent=' . $number;
+}
+
+/** A form sent twice lands on the first one's confirmation. */
+function volunteer_page_redirect_sent(string $token, int $number, string $lang): never
+{
+    header('Location: ' . volunteer_page_sent_url($token, $number, $lang), true, 302);
+    http_response_code(302);
+    exit;
+}
+
 /** Redirect the volunteer, let the connection go, then email the organisation and read the photos. */
 function volunteer_page_after_submit(PDO $pdo, array $vol, array $case, array $report, int $photos, string $token, string $lang): void
 {
-    $path = $lang === 'en' ? '/en/volunteers/' : '/dobrovolci/';
-    header('Location: ' . $path . '?k=' . rawurlencode($token) . '&sent=' . $report['number'], true, 302);
+    header('Location: ' . volunteer_page_sent_url($token, (int) $report['number'], $lang), true, 302);
     http_response_code(302);
+    // Release the session first: the browser's next request (the confirmation)
+    // must not wait for the photos to be read.
+    if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
     if (function_exists('fastcgi_finish_request')) fastcgi_finish_request();
+    elseif (function_exists('litespeed_finish_request')) litespeed_finish_request();
     ignore_user_abort(true);
+    set_time_limit(0);
 
     try {
         require_once __DIR__ . '/mailer.php';
@@ -212,8 +253,9 @@ function volunteer_page_render(array $v, string $lang): void
   <?php if (!$v['cases']): ?>
     <div style="<?= $card ?>"><p style="margin:0;line-height:1.6;"><?= h($t('Още не си свързан(а) с млад човек. Организацията ще те добави.', 'You are not linked to a young person yet. The organisation will add you.')) ?></p></div>
   <?php else: ?>
-  <form method="post" enctype="multipart/form-data" action="?k=<?= h(rawurlencode($v['token'])) ?>" style="<?= $card ?>">
+  <form method="post" enctype="multipart/form-data" action="?k=<?= h(rawurlencode($v['token'])) ?>" id="vol-form" style="<?= $card ?>">
     <?= csrf_field() ?>
+    <input type="hidden" name="form_key" value="<?= h(bin2hex(random_bytes(16))) ?>">
     <div style="margin:0 0 1.1rem;">
       <label for="vol-case" style="<?= $label ?>"><?= h($t('За кого са разходите', 'Who the expenses are for')) ?></label>
       <select id="vol-case" name="case_id" required style="<?= $input ?>">
@@ -239,16 +281,53 @@ function volunteer_page_render(array $v, string $lang): void
         <?= h($t('Снимай само касовите бележки — не лични карти, карти за транспорт или документи. До 10 снимки.',
                  'Photograph only the receipts — not ID cards, transport cards or documents. Up to 10 photos.')) ?>
       </p>
-      <input id="vol-photos" type="file" name="receipts[]" accept="image/*" multiple required aria-describedby="vol-photos-hint" style="<?= $input ?>">
+      <input id="vol-photos" type="file" name="receipts[]" accept="image/*" multiple required aria-describedby="vol-photos-hint" data-shrink-photos style="<?= $input ?>">
     </div>
 
-    <button type="submit" style="display:block;width:100%;min-height:52px;border:0;border-radius:10px;background:#0387A5;color:#fff;font-size:1.1rem;font-weight:600;cursor:pointer;">
+    <button type="submit" id="vol-send" data-sending="<?= h($t('Изпраща се…', 'Sending…')) ?>" style="display:block;width:100%;min-height:52px;border:0;border-radius:10px;background:#0387A5;color:#fff;font-size:1.1rem;font-weight:600;cursor:pointer;">
       <?= h($t('Изпрати', 'Send')) ?>
     </button>
     <p style="margin:.75rem 0 0;font-size:.9rem;line-height:1.5;color:#4a4540;">
       <?= h($t('С изпращането потвърждаваш, че си платил(а) тези разходи за програмата.', 'By sending you confirm that you paid these expenses for the programme.')) ?>
     </p>
   </form>
+  <script>
+  (function () {
+    // Phone photos are several MB each: shrink them to ~2000 px before sending,
+    // so a report with many photos fits the server's limit and sends quickly.
+    var input = document.querySelector('[data-shrink-photos]');
+    var form = document.getElementById('vol-form'), send = document.getElementById('vol-send');
+    if (!input || !form) return;
+    function shrink(file) {
+      return new Promise(function (resolve) {
+        if (!/^image\/(jpeg|png|webp)$/.test(file.type) || file.size < 1500000 || !window.createImageBitmap) return resolve(file);
+        createImageBitmap(file, { imageOrientation: 'from-image' }).then(function (img) {
+          var scale = Math.min(1, 2000 / Math.max(img.width, img.height));
+          var c = document.createElement('canvas');
+          c.width = Math.round(img.width * scale); c.height = Math.round(img.height * scale);
+          c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+          c.toBlob(function (b) {
+            resolve(b ? new File([b], file.name.replace(/\.[^.]+$/, '') + '.jpg', { type: 'image/jpeg' }) : file);
+          }, 'image/jpeg', 0.85);
+        }).catch(function () { resolve(file); });
+      });
+    }
+    var busy = false;
+    input.addEventListener('change', function () {
+      if (!window.DataTransfer) return;
+      busy = true;
+      Promise.all(Array.prototype.map.call(input.files, shrink)).then(function (files) {
+        try { var dt = new DataTransfer(); files.forEach(function (f) { dt.items.add(f); }); input.files = dt.files; } catch (e) {}
+        busy = false;
+      });
+    });
+    form.addEventListener('submit', function (e) {
+      if (busy) { e.preventDefault(); setTimeout(function () { form.requestSubmit ? form.requestSubmit() : form.submit(); }, 300); return; }
+      send.disabled = true;
+      send.textContent = send.getAttribute('data-sending');
+    });
+  })();
+  </script>
   <?php endif; ?>
 
   <section aria-labelledby="vol-guide-title" style="<?= $card ?>line-height:1.6;">

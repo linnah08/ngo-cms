@@ -40,29 +40,41 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (!$ids) {
             flash_set('error', 'Не сте избрали отчети.');
         } else {
-            $n = volunteer_reports_mark_reimbursed($pdo, $ids, (int) (admin_user()['id'] ?? 0));
-            flash_set('success', $n === 1 ? '1 отчет е отбелязан като възстановен. Доброволецът получи имейл.'
-                                          : $n . ' отчета са отбелязани като възстановени. Доброволците получиха имейл.');
+            $incomplete = volunteer_reports_incomplete($pdo, $ids);
+            $mailed = 0;
+            $n = volunteer_reports_mark_reimbursed($pdo, $ids, (int) (admin_user()['id'] ?? 0), true, null, $mailed);
+            if ($n > 0) {
+                flash_set('success', ($n === 1 ? '1 отчет е отбелязан като възстановен.' : $n . ' отчета са отбелязани като възстановени.')
+                    . ($mailed > 0 ? ' Изпратихме имейл на доброволците (' . $mailed . ').' : ' Имейл до доброволците не беше изпратен — кажете им сами.'));
+            }
+            if ($incomplete) {
+                flash_set('error', 'Не са отбелязани, защото още има ред без сума или няма какво да се плати: '
+                    . implode(', ', array_map(fn($x) => '№ ' . volunteer_report_number_label($x), $incomplete))
+                    . '. Попълнете сумите (или изтрийте излишните редове) и опитайте отново.');
+            }
+            if ($n === 0 && !$incomplete) flash_set('error', 'Нищо не е отбелязано — избраните отчети вече са възстановени.');
         }
-    } elseif ($action === 'edit_row') {
-        $id     = (int) ($_POST['expense_id'] ?? 0);
-        $date   = trim((string) ($_POST['expense_date'] ?? ''));
-        $amount = trim(str_replace([',', ' '], ['.', ''], (string) ($_POST['amount'] ?? '')));
-        $cat    = (string) ($_POST['category'] ?? '');
-        $fund   = (string) ($_POST['funding_source'] ?? '');
-        $desc   = mb_substr(trim((string) ($_POST['description'] ?? '')), 0, 255);
-        $errors = [];
-        $date_ok = $date === '' || (preg_match('/^\d{4}-\d{2}-\d{2}$/', $date) && checkdate((int) substr($date, 5, 2), (int) substr($date, 8, 2), (int) substr($date, 0, 4)));
-        if (!$date_ok) $errors[] = 'датата';
-        if ($amount === '' || !is_numeric($amount) || (float) $amount <= 0 || (float) $amount > 99999) $errors[] = 'сумата';
-        if (!isset(VOLUNTEER_CATEGORIES[$cat])) $errors[] = 'вида разход';
-        if ($fund !== '' && !isset(VOLUNTEER_FUNDING_SOURCES[$fund])) $errors[] = 'източника';
-        if ($errors) {
-            flash_set('error', 'Редът не е запазен — проверете ' . implode(', ', $errors) . '.');
+    } elseif ($action === 'delete_row' || $action === 'edit_row') {
+        $id = (int) ($_POST['expense_id'] ?? 0);
+        $st = $pdo->prepare('SELECT e.*, r.status AS report_status FROM volunteer_expenses e JOIN volunteer_reports r ON r.id = e.report_id WHERE e.id = ?');
+        $st->execute([$id]);
+        $row = $st->fetch(PDO::FETCH_ASSOC);
+        if (!$row) {
+            flash_set('error', 'Този ред вече не съществува. Презаредете страницата.');
+        } elseif ($row['report_status'] === 'reimbursed') {
+            flash_set('error', 'Отчетът вече е възстановен и доброволецът е получил сумата — редовете му не се променят.');
+        } elseif ($action === 'delete_row') {
+            $pdo->prepare('DELETE FROM volunteer_expenses WHERE id = ?')->execute([$id]);
+            $used = $pdo->prepare('SELECT COUNT(*) FROM volunteer_expenses WHERE photo_path = ?');
+            $used->execute([$row['photo_path']]);
+            if ((int) $used->fetchColumn() === 0) {
+                require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/volunteer_receipts.php';
+                $abs = volunteer_receipt_abs_path((string) $row['photo_path']);
+                if ($abs !== null) @unlink($abs);
+            }
+            flash_set('success', 'Редът е изтрит.');
         } else {
-            $pdo->prepare("UPDATE volunteer_expenses SET expense_date = ?, amount = ?, category = ?, description = ?, funding_source = ?, read_status = 'edited' WHERE id = ?")
-                ->execute([$date === '' ? null : $date, round((float) $amount, 2), $cat, $desc, $fund === '' ? null : $fund, $id]);
-            flash_set('success', 'Редът е запазен.');
+            volunteer_expense_save_edit($pdo, $id);
         }
     } else {
         flash_set('error', 'Непознато действие. Презаредете страницата и опитайте отново.');
@@ -70,6 +82,29 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     header('Location: ' . $back());
     http_response_code(302);
     exit;
+}
+
+/** Save the admin's corrections to one row from $_POST, with a visible error when a value is wrong. */
+function volunteer_expense_save_edit(PDO $pdo, int $id): void
+{
+    $date   = trim((string) ($_POST['expense_date'] ?? ''));
+    $amount = trim(str_replace([',', ' '], ['.', ''], (string) ($_POST['amount'] ?? '')));
+    $cat    = (string) ($_POST['category'] ?? '');
+    $fund   = (string) ($_POST['funding_source'] ?? '');
+    $desc   = mb_substr(trim((string) ($_POST['description'] ?? '')), 0, 255);
+    $errors = [];
+    $date_ok = $date === '' || (preg_match('/^\d{4}-\d{2}-\d{2}$/', $date) && checkdate((int) substr($date, 5, 2), (int) substr($date, 8, 2), (int) substr($date, 0, 4)));
+    if (!$date_ok) $errors[] = 'датата';
+    if ($amount === '' || !is_numeric($amount) || (float) $amount <= 0 || (float) $amount > 99999) $errors[] = 'сумата';
+    if (!isset(VOLUNTEER_CATEGORIES[$cat])) $errors[] = 'вида разход';
+    if ($fund !== '' && !isset(VOLUNTEER_FUNDING_SOURCES[$fund])) $errors[] = 'източника';
+    if ($errors) {
+        flash_set('error', 'Редът не е запазен — проверете ' . implode(', ', $errors) . '.');
+    } else {
+        $pdo->prepare("UPDATE volunteer_expenses SET expense_date = ?, amount = ?, category = ?, description = ?, funding_source = ?, read_status = 'edited' WHERE id = ?")
+            ->execute([$date === '' ? null : $date, round((float) $amount, 2), $cat, $desc, $fund === '' ? null : $fund, $id]);
+        flash_set('success', 'Редът е запазен.');
+    }
 }
 
 // ── Filters ──────────────────────────────────────────────────────────────────
@@ -213,6 +248,13 @@ $read_badge = [
               <input type="hidden" name="return_<?= $k ?>" value="<?= h((string) $val) ?>">
             <?php endforeach; ?>
             <button type="submit" style="<?= $btn2 ?>">Запази</button>
+          </form>
+          <form method="post" style="margin:.35rem 0 0;">
+            <?= csrf_field() ?><input type="hidden" name="action" value="delete_row"><input type="hidden" name="expense_id" value="<?= (int) $row['id'] ?>">
+            <?php foreach (['status' => $f_status, 'case' => $f_case ?: '', 'volunteer' => $f_vol ?: '', 'report' => $f_report ?: ''] as $k => $val): ?>
+              <input type="hidden" name="return_<?= $k ?>" value="<?= h((string) $val) ?>">
+            <?php endforeach; ?>
+            <button type="submit" style="<?= $btn2 ?>color:#9b2c1f;" data-confirm="Да изтрия ли този ред? Ако снимката не е нужна за друг ред, изтривам и нея." data-confirm-ok="Изтрий">Изтрий</button>
           </form>
         </td>
       </tr>
