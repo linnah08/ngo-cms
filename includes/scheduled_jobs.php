@@ -94,6 +94,15 @@ function scheduled_jobs(): array
             'grace'       => 3 * 3600,
             'needed_when' => 'Нужна е само ако в Админ → Организация → Google са попълнени идентификаторът и тайният ключ за Google Analytics.',
         ],
+        'volunteer_receipts' => [
+            'label'       => 'Разчитане на бележките на доброволците',
+            'what'        => 'Разчита касовите бележки, които доброволците са изпратили, но не са били разчетени веднага — сумата, датата и вида разход.',
+            'script'      => 'cron/volunteer-receipts-cron.php',
+            'cron'        => ['*/15', '*', '*', '*', '*'],
+            'every'       => 'на всеки 15 минути',
+            'grace'       => 2 * 3600,
+            'needed_when' => 'Нужна е само ако е включен модулът „Доброволци“ и има ключ за Claude.',
+        ],
     ];
 }
 
@@ -250,6 +259,9 @@ function scheduled_job_needed(string $key): bool
             case 'error_digest':
                 return setting_get('error_alert_enabled') === '1'
                     && in_array(setting_get('error_alert_frequency', 'immediate'), ['daily', 'weekly'], true);
+
+            case 'volunteer_receipts':
+                return module_enabled_with_needs('volunteers') && setting_get('claude_api_key') !== '';
         }
     } catch (Throwable $e) {
         error_log('scheduled_job_needed(' . $key . '): ' . $e->getMessage());

@@ -44,6 +44,7 @@ package-lock.json
 /documents/tickets/*/
 /documents/boxnow_batches/
 /documents/distribution_protocols/*/
+/documents/volunteer_receipts/*/
 
 # Admin-editable content files — server is source of truth, git reset must not overwrite these
 /content/pages.json
