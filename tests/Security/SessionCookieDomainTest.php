@@ -48,4 +48,39 @@ final class SessionCookieDomainTest extends TestCase
         $this->assertStringContainsString("define('SESSION_SHARE_SUBDOMAINS'", (string) file_get_contents(dirname(__DIR__, 2) . '/site.config.example.php'), 'documented for site owners');
         if (!defined('SESSION_SHARE_SUBDOMAINS')) $this->assertSame('', site_session_cookie_domain(), 'off unless the site says so');
     }
+
+    /*
+     * The cookie's NAME. A site that keeps its session to itself needs a name of
+     * its own: a parent site that shares its session (oddminds.org sends
+     * OMSESSID to every *.oddminds.org) would otherwise hand a subdomain site its
+     * cookie too. The browser sends both, PHP reads only the first (the parent's,
+     * the older one), and a login on the subdomain silently never sticks.
+     */
+    public function test_a_site_that_shares_keeps_the_shared_name(): void
+    {
+        $this->assertSame('OMSESSID', session_cookie_name('https://example.org', true));
+        $this->assertSame('OMSESSID', session_cookie_name('https://www.example.org', true));
+    }
+
+    public function test_a_host_only_site_never_uses_a_name_a_parent_site_shares(): void
+    {
+        $child = session_cookie_name('https://lindytop.oddminds.org', false);
+        $this->assertNotSame(session_cookie_name('https://oddminds.org', true), $child);
+        $this->assertMatchesRegularExpression('/^OMSESSID_[0-9a-f]{8}$/', $child);
+        $this->assertNotSame($child, session_cookie_name('https://other.oddminds.org', false), 'sibling sites differ too');
+    }
+
+    public function test_a_host_only_name_is_stable_for_the_site(): void
+    {
+        $this->assertSame(session_cookie_name('https://example.org', false), session_cookie_name('https://Example.org/', false));
+        $this->assertSame(session_cookie_name('https://example.org', false), session_cookie_name('https://example.org:443/admin/', false));
+        $this->assertSame('OMSESSID', session_cookie_name('', false), 'no address yet (before install)');
+    }
+
+    public function test_config_names_the_session_with_it(): void
+    {
+        $src = (string) file_get_contents(dirname(__DIR__, 2) . '/config.php');
+        $this->assertStringContainsString('session_name(site_session_cookie_name());', $src);
+        $this->assertStringNotContainsString("session_name('OMSESSID')", $src);
+    }
 }

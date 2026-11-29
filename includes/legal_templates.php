@@ -74,6 +74,7 @@ function legal_scope(): array
         'analytics'  => $c('GTM_ID') !== '' || $c('GA4_ID') !== '' || $c('GOOGLE_ADS_ID') !== '',
         'turnstile'  => $turnstile,
         'money'      => $on('shop') || $on('donations') || $on('campaign') || $on('events'),
+        'session_cookie' => function_exists('site_session_cookie_name') ? site_session_cookie_name() : 'OMSESSID',
     ];
 }
 
@@ -229,7 +230,7 @@ function legal_cookie_rows(array $rows): string
 function legal_cookies_bg(array $f, array $s): string
 {
     $needed = [['Бисквитка', 'За какво е', 'Колко дълго'],
-        ['OMSESSID', 'Сесията на сайта: количката, защитата на формите' . ($s['money'] ? ', данните при поръчка' : '') . '.', 'Докато затворите браузъра'],
+        [$s['session_cookie'] ?? 'OMSESSID', 'Сесията на сайта: количката, защитата на формите' . ($s['money'] ? ', данните при поръчка' : '') . '.', 'Докато затворите браузъра'],
         ['om_cookie_consent', 'Запомня избора ви за бисквитките.', '1 година'],
     ];
     if (!empty($s['cart_cookie'])) $needed[] = ['om_cart', 'Запомня количката ви, за да можете да се върнете към нея.', '30 дни'];
@@ -259,7 +260,7 @@ function legal_cookies_bg(array $f, array $s): string
 function legal_cookies_en(array $f, array $s): string
 {
     $needed = [['Cookie', 'What it does', 'How long'],
-        ['OMSESSID', 'The site session: your basket, form protection' . ($s['money'] ? ', order details' : '') . '.', 'Until you close the browser'],
+        [$s['session_cookie'] ?? 'OMSESSID', 'The site session: your basket, form protection' . ($s['money'] ? ', order details' : '') . '.', 'Until you close the browser'],
         ['om_cookie_consent', 'Remembers your cookie choice.', '1 year'],
     ];
     if (!empty($s['cart_cookie'])) $needed[] = ['om_cart', 'Remembers your basket so you can come back to it.', '30 days'];

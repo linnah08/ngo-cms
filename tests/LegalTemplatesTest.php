@@ -30,7 +30,7 @@ final class LegalTemplatesTest extends TestCase
     {
         return array_merge(['shop' => false, 'donations' => false, 'campaign' => false, 'events' => false, 'newsletter' => false,
             'comments' => false, 'analytics' => false, 'turnstile' => false, 'money' => false,
-            'cart_reminders' => false, 'cart_cookie' => false], $on);
+            'cart_reminders' => false, 'cart_cookie' => false, 'session_cookie' => 'OMSESSID_1a2b3c4d'], $on);
     }
 
     public function test_every_page_has_a_text_in_both_languages_with_the_organisations_details(): void
@@ -73,6 +73,10 @@ final class LegalTemplatesTest extends TestCase
         $with = legal_template('cookies', 'en', self::facts(), self::scope(['analytics' => true, 'newsletter' => true]));
         $this->assertStringContainsString('_ga', $with);
         $this->assertStringContainsString('om_nl_sub', $with);
+        foreach (['bg', 'en'] as $lang) {
+            $this->assertStringContainsString('<td>OMSESSID_1a2b3c4d</td>', legal_template('cookies', $lang, self::facts(), self::scope()),
+                'the session cookie is listed under the name this site really uses');
+        }
 
         $privacy = legal_template('privacy', 'bg', self::facts(), self::scope());
         $this->assertStringNotContainsString('куриер', $privacy);

@@ -211,10 +211,30 @@ function site_session_cookie_domain(): string {
         defined('SESSION_SHARE_SUBDOMAINS') && SESSION_SHARE_SUBDOMAINS === true);
 }
 
+/**
+ * The session cookie's name. A site that shares its session with its
+ * subdomains keeps the shared name OMSESSID. Every other site gets a name of its
+ * own, from its address: a parent site that shares (example.org sending OMSESSID
+ * to every *.example.org) would otherwise hand its cookie to a separate site on
+ * one of its subdomains as well. The browser sends both cookies, PHP reads only
+ * the first — the parent's, the older one — and a login there never sticks: the
+ * form just comes back, without a word.
+ */
+function session_cookie_name(string $siteUrl, bool $share): string {
+    $host = strtolower((string) parse_url($siteUrl, PHP_URL_HOST));
+    if ($share || $host === '') return 'OMSESSID';
+    return 'OMSESSID_' . substr(hash('sha256', $host), 0, 8);
+}
+
+/** session_cookie_name() for this site's address and setting. */
+function site_session_cookie_name(): string {
+    return session_cookie_name(SITE_URL, defined('SESSION_SHARE_SUBDOMAINS') && SESSION_SHARE_SUBDOMAINS === true);
+}
+
 if (session_status() === PHP_SESSION_NONE) {
-    // Custom cookie name (not the default PHPSESSID) to avoid collisions with a
-    // stale PHPSESSID a browser may have cached from another app on the host.
-    session_name('OMSESSID');
+    // A name of this site's own (not the default PHPSESSID, nor a parent site's
+    // shared OMSESSID): see session_cookie_name().
+    session_name(site_session_cookie_name());
     if (!str_starts_with(SITE_URL, 'https')) {
         // Local/HTTP: disable the Secure flag set by .user.ini.
         ini_set('session.cookie_secure', '0');
