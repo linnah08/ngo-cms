@@ -1,5 +1,5 @@
--- Volunteers module: volunteers reach their page by a personal link (only the
--- sha256 of its token is kept), each young person they accompany is a case
+-- Volunteers module: volunteers reach their page by a personal link (looked up
+-- by the sha256 of its token; an encrypted copy lets the admin copy it again), each young person they accompany is a case
 -- with a spending limit, and every submission is a numbered report whose
 -- receipt photos become expense rows read by Claude or filled in by hand.
 --
@@ -12,6 +12,7 @@ CREATE TABLE IF NOT EXISTS volunteers (
   phone            VARCHAR(50)  NOT NULL DEFAULT '',
   iban             VARCHAR(34)  NULL,
   token_hash       CHAR(64)     NOT NULL,
+  token_enc        VARCHAR(255) NULL,
   token_created_at DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
   active           TINYINT(1)   NOT NULL DEFAULT 1,
   created_at       DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,

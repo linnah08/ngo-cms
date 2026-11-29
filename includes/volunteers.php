@@ -11,6 +11,7 @@
  */
 
 require_once __DIR__ . '/document_numbers.php';
+require_once __DIR__ . '/settings.php';
 
 const VOLUNTEER_CATEGORIES = [
     'fee'          => 'такса',
@@ -37,8 +38,8 @@ function volunteer_new_token(): string
 function volunteer_create(PDO $pdo, string $name, string $email, string $phone): array
 {
     $token = volunteer_new_token();
-    $pdo->prepare('INSERT INTO volunteers (name, email, phone, token_hash) VALUES (?, ?, ?, ?)')
-        ->execute([$name, $email, $phone, hash('sha256', $token)]);
+    $pdo->prepare('INSERT INTO volunteers (name, email, phone, token_hash, token_enc) VALUES (?, ?, ?, ?, ?)')
+        ->execute([$name, $email, $phone, hash('sha256', $token), settings_encrypt($token)]);
     return ['id' => (int) $pdo->lastInsertId(), 'token' => $token];
 }
 
@@ -46,8 +47,22 @@ function volunteer_create(PDO $pdo, string $name, string $email, string $phone):
 function volunteer_regenerate_token(PDO $pdo, int $volunteer_id): string
 {
     $token = volunteer_new_token();
-    $pdo->prepare('UPDATE volunteers SET token_hash = ?, token_created_at = NOW() WHERE id = ?')
-        ->execute([hash('sha256', $token), $volunteer_id]);
+    $pdo->prepare('UPDATE volunteers SET token_hash = ?, token_enc = ?, token_created_at = NOW() WHERE id = ?')
+        ->execute([hash('sha256', $token), settings_encrypt($token), $volunteer_id]);
+    return $token;
+}
+
+/**
+ * The volunteer's current link token, for the admin's „Копирай линка“ and the
+ * guide email. Kept encrypted with SETTINGS_ENCRYPTION_KEY; null if it can't
+ * be read back or no longer matches the hash.
+ */
+function volunteer_link_token(array $vol): ?string
+{
+    $enc = (string) ($vol['token_enc'] ?? '');
+    if ($enc === '') return null;
+    $token = settings_decrypt($enc);
+    if ($token === '' || !hash_equals((string) ($vol['token_hash'] ?? ''), hash('sha256', $token))) return null;
     return $token;
 }
 
@@ -239,4 +254,23 @@ function volunteer_guide_default(string $lang = 'bg'): string
         . '<li>Отвори линка си: {{link}}, избери {{ime}}, добави снимките и натисни „Изпрати“.</li>'
         . '<li>Превеждаме парите до 7 дни и ти пишем по имейл, когато са преведени.</li></ol>'
         . '<p>Остават за {{ime}}: {{ostatak}}.</p>';
+}
+
+/**
+ * The guide emailed to a volunteer when a young person is linked to them.
+ *
+ * @return array{subject:string, body:string}
+ */
+function volunteer_guide_email(string $volunteer_name, string $case_name, string $link, float $remaining, string $guide_html): array
+{
+    $first = trim(explode(' ', $volunteer_name)[0]);
+    $e = static fn(string $s): string => htmlspecialchars($s, ENT_QUOTES, 'UTF-8');
+    return [
+        'subject' => 'Как да си връщаш разходите за ' . $case_name,
+        'body'    => '<p>Здравей, ' . $e($first) . '!</p>'
+            . '<p>Свързахме те с ' . $e($case_name) . '. Ето как работи възстановяването на разходите:</p>'
+            . volunteer_guide_render($guide_html, ['ime' => $case_name, 'link' => $link, 'ostatak' => volunteer_money($remaining)])
+            . '<p>Твоят личен линк: <a href="' . $e($link) . '" style="color:#0387A5;">' . $e($link) . '</a></p>'
+            . '<p>Не го препращай на други хора — с него се изпращат отчети от твое име.</p>',
+    ];
 }

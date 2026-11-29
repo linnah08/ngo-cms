@@ -73,6 +73,23 @@ final class VolunteersCoreTest extends TestCase
         $this->assertNotSame($v['token'], $stored);
     }
 
+    public function test_link_token_kept_encrypted_for_the_admin(): void
+    {
+        $v = $this->volunteer();
+        $row = $this->pdo()->query('SELECT * FROM volunteers WHERE id = ' . $v['id'])->fetch(PDO::FETCH_ASSOC);
+        $this->assertStringNotContainsString($v['token'], (string) $row['token_enc']);
+        $this->assertSame($v['token'], volunteer_link_token($row));
+        $new = volunteer_regenerate_token($this->pdo(), $v['id']);
+        $row = $this->pdo()->query('SELECT * FROM volunteers WHERE id = ' . $v['id'])->fetch(PDO::FETCH_ASSOC);
+        $this->assertSame($new, volunteer_link_token($row));
+    }
+
+    public function test_link_token_of_tampered_row_is_null(): void
+    {
+        $this->assertNull(volunteer_link_token(['token_enc' => base64_encode(random_bytes(40)), 'token_hash' => str_repeat('a', 64)]));
+        $this->assertNull(volunteer_link_token(['token_enc' => null, 'token_hash' => str_repeat('a', 64)]));
+    }
+
     public function test_regenerate_revokes_old_token(): void
     {
         $v = $this->volunteer();

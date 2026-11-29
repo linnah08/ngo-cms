@@ -84,6 +84,10 @@ function admin_nav_items(?string $active_nav = null): array
     $add($admin && module_admin_page_visible('campaign.php'), ['key' => 'campaign', 'label' => 'Кампания', 'href' => '/admin/campaign.php', 'icon' => 'megaphone', 'area' => 'side', 'group' => 'Хора и кампании']);
     $add($admin && module_admin_page_visible('newsletter.php'), ['key' => 'newsletter', 'label' => 'Бюлетин', 'href' => '/admin/newsletter.php', 'icon' => 'mail', 'area' => 'side', 'group' => 'Хора и кампании',
         'nav' => ['newsletter', 'newsletter-compose', 'newsletter-send', 'newsletter-subscribers', 'newsletter-topics']]);
+    $add($admin && module_admin_page_visible('volunteers.php'), ['key' => 'volunteers', 'label' => 'Доброволци', 'href' => '/admin/volunteers.php', 'icon' => 'heart', 'area' => 'side', 'group' => 'Хора и кампании']);
+    $add($admin && module_admin_page_visible('volunteer-expenses.php'), ['key' => 'volunteer-expenses', 'label' => 'Разходи на доброволци', 'href' => '/admin/volunteer-expenses.php', 'icon' => 'chart', 'area' => 'side', 'group' => 'Хора и кампании',
+        'count' => module_admin_page_visible('volunteer-expenses.php') ? admin_nav_count("SELECT COUNT(*) FROM volunteer_reports WHERE status='submitted'") : 0,
+        'count_label' => 'чакат възстановяване']);
 
     // ── The site's own links (includes/site-extensions.php 'admin_nav'), for the roles it names ──
     foreach (site_admin_nav((string) (admin_user()['role'] ?? '')) as $key => $site_nav) {
