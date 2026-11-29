@@ -110,6 +110,27 @@ final class AdminVolunteersHttpTest extends TestCase
         $this->assertStringContainsString('Петър П.', run_admin_page('admin/volunteers.php', [], ['method' => 'GET'])['body']);
     }
 
+    public function test_guide_email_can_be_left_out(): void
+    {
+        $form = run_admin_page('admin/volunteers.php', [], ['method' => 'GET'])['body'];
+        $this->assertMatchesRegularExpression('/<input[^>]*type="checkbox"[^>]*name="send_guide"[^>]*checked/', $form, 'on by default');
+
+        $v = $this->make();
+        $r = run_admin_page('admin/volunteers.php', ['action' => 'add_case', 'display_name' => 'Без Гайд', 'volunteer_id' => (string) $v['id'], 'limit_eur' => '']);
+        $msg = implode(' ', array_column($r['flash'], 'message'));
+        $this->assertStringContainsString('Без Гайд', $msg);
+        $this->assertStringContainsString('не изпратихме гайда', $msg);
+        $this->assertStringNotContainsString('не беше изпратен', $msg, 'no email was even tried');
+    }
+
+    public function test_guide_email_is_tried_when_ticked(): void
+    {
+        $v = $this->make();
+        $r = run_admin_page('admin/volunteers.php', ['action' => 'add_case', 'display_name' => 'С Гайд', 'volunteer_id' => (string) $v['id'], 'limit_eur' => '', 'send_guide' => '1']);
+        $msg = implode(' ', array_column($r['flash'], 'message'));
+        $this->assertStringContainsString('Гайдът не беше изпратен', $msg, 'tried; mail is off in tests');
+    }
+
     public function test_add_case_rejects_unknown_volunteer(): void
     {
         $r = run_admin_page('admin/volunteers.php', ['action' => 'add_case', 'display_name' => 'X Y.', 'volunteer_id' => '999999999', 'limit_eur' => '']);

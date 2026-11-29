@@ -68,15 +68,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
             $case_id = volunteer_case_create($pdo, mb_substr($name, 0, 100), $vid, $limit === '' ? null : round((float) $limit, 2));
             $token = volunteer_link_token($vol);
+            $send  = ($_POST['send_guide'] ?? '') === '1';
             $mailed = false;
-            if ($token !== null && $vol['active']) {
+            if ($send && $token !== null && $vol['active']) {
                 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/mailer.php';
                 $case = ['id' => $case_id, 'limit_eur' => $limit === '' ? null : $limit];
                 $mail = volunteer_guide_email((string) $vol['name'], $name, volunteer_link_url($token), volunteer_case_remaining($pdo, $case), volunteer_guide_html('bg'));
                 $mailed = send_mail((string) $vol['email'], $mail['subject'], email_wrap($mail['body']));
             }
             flash_set('success', $name . ' е свързан(а) с ' . $vol['name'] . '. '
-                . ($mailed ? 'Изпратихме на доброволеца гайда и линка по имейл.' : 'Гайдът не беше изпратен по имейл — изпратете линка ръчно.'));
+                . (!$send ? 'Както избрахте, не изпратихме гайда по имейл — изпратете линка ръчно, ако е нужно.'
+                   : ($mailed ? 'Изпратихме на доброволеца гайда и линка по имейл.' : 'Гайдът не беше изпратен по имейл — изпратете линка ръчно.')));
             break;
 
         case 'close_case':
@@ -235,7 +237,8 @@ $btn2 = 'display:inline-block;min-height:36px;padding:.35rem .75rem;border-radiu
         <?php foreach ($volunteers as $v): if (!$v['active']) continue; ?><option value="<?= (int) $v['id'] ?>"><?= h($v['name']) ?></option><?php endforeach; ?>
       </select></div>
     <div><label for="nc-limit" style="<?= $lbl ?>">Лимит в евро <span style="font-weight:400;color:#6b7280;">(по желание — иначе <?= h(volunteer_money(volunteer_case_limit([]))) ?>)</span></label><input id="nc-limit" name="limit_eur" inputmode="decimal" style="<?= $inp ?>"></div>
-    <div><button type="submit" style="<?= $btn ?>">Свържи и изпрати гайда</button></div>
+    <div><label style="display:flex;gap:.5rem;align-items:center;min-height:42px;font-size:.9rem;"><input type="checkbox" name="send_guide" value="1" checked style="width:20px;height:20px;"> Изпрати гайда по имейл</label></div>
+    <div><button type="submit" style="<?= $btn ?>">Свържи</button></div>
   </form>
   <?php endif; ?>
 </section>
