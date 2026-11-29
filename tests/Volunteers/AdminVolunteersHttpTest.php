@@ -156,6 +156,14 @@ final class AdminVolunteersHttpTest extends TestCase
         $this->assertStringContainsString('tinymce.init', $page);
     }
 
+    /** TinyMCE copies a textarea's inline display onto its own box, and the text area then collapses to 0 px. */
+    public function test_guide_editors_have_no_inline_display(): void
+    {
+        $page = run_admin_page('admin/volunteers.php', [], ['method' => 'GET'])['body'];
+        $this->assertSame(2, preg_match_all('/<textarea[^>]*name="guide_(bg|en)"[^>]*>/', $page, $m));
+        foreach ($m[0] as $tag) $this->assertStringNotContainsString('display:', $tag);
+    }
+
     public function test_bad_limit_rejected(): void
     {
         setting_set('volunteers_case_limit', '150');

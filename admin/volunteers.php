@@ -251,9 +251,9 @@ $btn2 = 'display:inline-block;min-height:36px;padding:.35rem .75rem;border-radiu
     <div style="margin-bottom:1rem;max-width:260px;"><label for="vs-limit" style="<?= $lbl ?>">Общ лимит на млад човек, в евро</label>
       <input id="vs-limit" name="case_limit" inputmode="decimal" value="<?= h($limit_setting) ?>" placeholder="150" style="<?= $inp ?>"></div>
     <div style="margin-bottom:1rem;"><label for="guide_bg" style="<?= $lbl ?>">Гайд на български</label>
-      <textarea id="guide_bg" name="guide_bg" rows="12" style="<?= $inp ?>"><?= h($guide_bg) ?></textarea></div>
+      <textarea id="guide_bg" name="guide_bg" rows="12" style="width:100%;"><?= h($guide_bg) ?></textarea></div>
     <div style="margin-bottom:1rem;"><label for="guide_en" style="<?= $lbl ?>">Гайд на английски</label>
-      <textarea id="guide_en" name="guide_en" rows="12" data-translate-from="guide_bg" style="<?= $inp ?>"><?= h($guide_en) ?></textarea></div>
+      <textarea id="guide_en" name="guide_en" rows="12" data-translate-from="guide_bg" style="width:100%;"><?= h($guide_en) ?></textarea></div>
     <button type="submit" style="<?= $btn ?>">Запази</button>
   </form>
 </section>
