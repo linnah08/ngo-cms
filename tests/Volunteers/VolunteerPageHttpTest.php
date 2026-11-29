@@ -225,20 +225,24 @@ PHP;
             [0 => ['pipe', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
         try {
             for ($i = 0; $i < 50 && !@fsockopen('127.0.0.1', $port); $i++) usleep(100_000);
-            $jar = tempnam(sys_get_temp_dir(), 'vj');
-            self::$tmp[] = $jar;
             $url = "http://127.0.0.1:$port/dobrovolci/?k=" . $v['token'];
 
             $ch = curl_init($url);
-            curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_COOKIEJAR => $jar, CURLOPT_COOKIEFILE => $jar, CURLOPT_TIMEOUT => 20]);
-            $html = (string) curl_exec($ch);
+            curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_HEADER => true, CURLOPT_TIMEOUT => 20]);
+            $raw = (string) curl_exec($ch);
+            $hs  = (int) curl_getinfo($ch, CURLINFO_HEADER_SIZE);
             curl_close($ch);
+            $html = substr($raw, $hs);
+            // Send the session cookie back by hand: a site whose SITE_URL is https
+            // (CI) marks it Secure, and curl would never return it over http.
+            preg_match_all('/^Set-Cookie:\s*([^=;\s]+=[^;\r\n]*)/mi', substr($raw, 0, $hs), $c);
+            $cookie = implode('; ', $c[1]);
             $this->assertMatchesRegularExpression('/name="csrf_token" value="([^"]+)"/', $html);
             preg_match('/name="csrf_token" value="([^"]+)"/', $html, $m);
 
             $photo = $this->jpeg();
             $ch = curl_init($url);
-            curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_HEADER => true, CURLOPT_COOKIEJAR => $jar, CURLOPT_COOKIEFILE => $jar, CURLOPT_TIMEOUT => 20,
+            curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_HEADER => true, CURLOPT_COOKIE => $cookie, CURLOPT_TIMEOUT => 20,
                 CURLOPT_POSTFIELDS => ['csrf_token' => $m[1], 'case_id' => (string) $v['case'], 'receipts[0]' => new CURLFile($photo['tmp_name'], 'image/jpeg', 'bon.jpg')]]);
             $raw = (string) curl_exec($ch);
             $code = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
