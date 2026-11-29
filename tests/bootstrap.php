@@ -216,7 +216,8 @@ function with_setting(string $key, string $value, callable $fn): mixed {
  *        user (array: overrides the session's id/name/email, for pages that act
  *              on the signed-in user's own admin_users row),
  *        globals (array: $GLOBALS set before the page runs, e.g. _om_pages_dir),
- *        module_off_ok (true: return the "module is off" 404 instead of skipping).
+ *        module_off_ok (true: return the "module is off" 404 instead of skipping),
+ *        files (array: $_FILES as PHP builds it; tmp_name points at an existing file).
  *
  * A page whose module is switched off on this site answers "Този модул е
  * изключен" (or the JSON "Модулът „…“ е изключен") with a 404. The test is then
@@ -237,6 +238,7 @@ function run_admin_page(string $rel, array $post = [], array $opts = []): array 
         'user'   => $opts['user'] ?? [],
         'globals' => $opts['globals'] ?? [],   // e.g. ['_om_pages_dir' => …]: point the page at a test's own files
         'recheck' => $opts['recheck'] ?? false,   // true: re-read the session's user from admin_users, as on the live site
+        'files'   => $opts['files'] ?? [],        // $_FILES as PHP builds it (tmp_name: an existing file)
     ];
     $code = <<<'PHP'
 $s = json_decode($argv[1], true);
@@ -249,6 +251,7 @@ define('MAIL_DISABLED', true);   // a page under test must never mail anyone
 if (empty($s['recheck'])) define('ADMIN_SESSION_RECHECK', false);   // the session below is made up, not a real user
 $_GET  = $s['get'];
 $_POST = $s['post'];
+$_FILES = $s['files'];
 foreach ($s['globals'] as $k => $v) $GLOBALS[$k] = $v;
 session_id('phpunit' . bin2hex(random_bytes(8)));
 require $s['root'] . '/config.php';

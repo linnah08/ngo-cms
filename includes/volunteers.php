@@ -106,7 +106,7 @@ function volunteer_case_spent(PDO $pdo, int $case_id): float
 {
     $st = $pdo->prepare('SELECT COALESCE(SUM(e.amount), 0) FROM volunteer_expenses e
                            JOIN volunteer_reports r ON r.id = e.report_id
-                          WHERE r.case_id = ?');
+                          WHERE r.case_id = ? AND r.status <> \'cancelled\'');
     $st->execute([$case_id]);
     return round((float) $st->fetchColumn(), 2);
 }

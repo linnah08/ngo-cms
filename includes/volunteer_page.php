@@ -343,7 +343,7 @@ function volunteer_page_render(array $v, string $lang): void
         <li style="padding:.5rem 0;border-top:1px solid #eee;">
           <strong>№ <?= h(volunteer_report_number_label((int) $r['number'])) ?></strong> · <?= h($r['display_name']) ?> ·
           <?= (float) $r['total'] > 0 ? h(volunteer_money((float) $r['total'])) : h($t('сумата се проверява', 'amount being checked')) ?> ·
-          <?= $r['status'] === 'reimbursed' ? h($t('преведени', 'paid')) : h($t('чака превод', 'waiting for transfer')) ?>
+          <?= $r['status'] === 'reimbursed' ? h($t('преведени', 'paid')) : ($r['status'] === 'cancelled' ? h($t('анулиран', 'cancelled')) : h($t('чака превод', 'waiting for transfer'))) ?>
         </li>
       <?php endforeach; ?>
     </ul>

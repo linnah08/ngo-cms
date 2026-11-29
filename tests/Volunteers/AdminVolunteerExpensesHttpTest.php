@@ -230,6 +230,54 @@ final class AdminVolunteerExpensesHttpTest extends TestCase
         $this->assertNotSame('', $this->messages($res, 'error'));
     }
 
+    public function test_cancel_report_marks_it_and_frees_the_limit(): void
+    {
+        $r = $this->report(['100.00'], 'Анулиран Т.', 150.0);
+        $res = run_admin_page('admin/volunteer-expenses.php', ['action' => 'cancel_report', 'report_id' => (string) $r['report']]);
+        $this->assertSame(302, $res['status'], $res['body']);
+        $this->assertSame('cancelled', self::$pdo->query('SELECT status FROM volunteer_reports WHERE id = ' . $r['report'])->fetchColumn());
+        $this->assertSame(0.0, volunteer_case_spent(self::$pdo, $r['case']), 'a cancelled report does not count');
+        $this->assertSame(0, volunteer_reports_mark_reimbursed(self::$pdo, [$r['report']], 0, false), 'never reimbursed');
+        $body = $this->page(['status' => 'all', 'case' => (string) $r['case']]);
+        $this->assertStringContainsString('анулиран', $body);
+        $this->assertStringNotContainsString('class="row-cb" value="' . $r['report'] . '"', $body);
+    }
+
+    public function test_reimbursed_report_cannot_be_cancelled(): void
+    {
+        $r = $this->report(['10.00']);
+        volunteer_reports_mark_reimbursed(self::$pdo, [$r['report']], 0, false);
+        run_admin_page('admin/volunteer-expenses.php', ['action' => 'cancel_report', 'report_id' => (string) $r['report']]);
+        $this->assertSame('reimbursed', self::$pdo->query('SELECT status FROM volunteer_reports WHERE id = ' . $r['report'])->fetchColumn());
+    }
+
+    public function test_admin_adds_photos_to_a_report(): void
+    {
+        $r = $this->report([]);
+        $tmp = tempnam(sys_get_temp_dir(), 'ap');
+        imagejpeg(imagecreatetruecolor(2, 2), $tmp);
+        self::$files[] = $tmp;
+        $res = run_admin_page('admin/volunteer-expenses.php', ['action' => 'add_photos', 'report_id' => (string) $r['report']],
+            ['files' => ['receipts' => ['name' => ['bon.jpg'], 'type' => ['image/jpeg'], 'tmp_name' => [$tmp], 'error' => [UPLOAD_ERR_OK], 'size' => [filesize($tmp)]]]]);
+        $this->assertSame(302, $res['status'], $res['body']);
+        $rows = self::$pdo->query('SELECT photo_path FROM volunteer_expenses WHERE report_id = ' . $r['report'])->fetchAll(PDO::FETCH_COLUMN);
+        $this->assertCount(1, $rows);
+        foreach ($rows as $p) self::$files[] = dirname(__DIR__, 2) . '/' . $p;
+        $this->assertStringContainsString('Добави снимки', $this->page(['report' => (string) $r['report']]));
+    }
+
+    public function test_add_photos_rejects_a_pdf_and_saves_nothing(): void
+    {
+        $r = $this->report([]);
+        $tmp = tempnam(sys_get_temp_dir(), 'ap');
+        file_put_contents($tmp, "%PDF-1.4\n");
+        self::$files[] = $tmp;
+        $res = run_admin_page('admin/volunteer-expenses.php', ['action' => 'add_photos', 'report_id' => (string) $r['report']],
+            ['files' => ['receipts' => ['name' => ['dogovor.pdf'], 'type' => ['application/pdf'], 'tmp_name' => [$tmp], 'error' => [UPLOAD_ERR_OK], 'size' => [filesize($tmp)]]]]);
+        $this->assertStringContainsString('dogovor.pdf', $this->messages($res, 'error'));
+        $this->assertSame(0, (int) self::$pdo->query('SELECT COUNT(*) FROM volunteer_expenses WHERE report_id = ' . $r['report'])->fetchColumn());
+    }
+
     public function test_reimbursed_email_has_reference_and_total(): void
     {
         $mail = volunteer_reimbursed_email('Мария Тестова', [['number' => 1, 'total' => 107.53]]);

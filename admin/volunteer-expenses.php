@@ -54,6 +54,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
             if ($n === 0 && !$incomplete) flash_set('error', 'Нищо не е отбелязано — избраните отчети вече са възстановени.');
         }
+    } elseif ($action === 'cancel_report' || $action === 'add_photos') {
+        $rid = (int) ($_POST['report_id'] ?? 0);
+        $st = $pdo->prepare('SELECT * FROM volunteer_reports WHERE id = ?');
+        $st->execute([$rid]);
+        $report = $st->fetch(PDO::FETCH_ASSOC);
+        if (!$report) {
+            flash_set('error', 'Този отчет не съществува. Презаредете страницата.');
+        } elseif ($report['status'] !== 'submitted') {
+            flash_set('error', 'Отчет № ' . volunteer_report_number_label((int) $report['number']) . ' вече е '
+                . ($report['status'] === 'reimbursed' ? 'възстановен' : 'анулиран') . ' и не се променя.');
+        } elseif ($action === 'cancel_report') {
+            $pdo->prepare("UPDATE volunteer_reports SET status = 'cancelled' WHERE id = ? AND status = 'submitted'")->execute([$rid]);
+            flash_set('success', 'Отчет № ' . volunteer_report_number_label((int) $report['number']) . ' е анулиран. Номерът му остава, но не се плаща и не се брои в лимита.');
+        } else {
+            volunteer_admin_add_photos($pdo, $report);
+        }
     } elseif ($action === 'delete_row' || $action === 'edit_row') {
         $id = (int) ($_POST['expense_id'] ?? 0);
         $st = $pdo->prepare('SELECT e.*, r.status AS report_status FROM volunteer_expenses e JOIN volunteer_reports r ON r.id = e.report_id WHERE e.id = ?');
@@ -63,6 +79,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             flash_set('error', 'Този ред вече не съществува. Презаредете страницата.');
         } elseif ($row['report_status'] === 'reimbursed') {
             flash_set('error', 'Отчетът вече е възстановен и доброволецът е получил сумата — редовете му не се променят.');
+        } elseif ($row['report_status'] === 'cancelled') {
+            flash_set('error', 'Отчетът е анулиран — редовете му не се променят.');
         } elseif ($action === 'delete_row') {
             $pdo->prepare('DELETE FROM volunteer_expenses WHERE id = ?')->execute([$id]);
             $used = $pdo->prepare('SELECT COUNT(*) FROM volunteer_expenses WHERE photo_path = ?');
@@ -82,6 +100,47 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     header('Location: ' . $back());
     http_response_code(302);
     exit;
+}
+
+/** Add receipt photos to a report from the admin; the site reads them right away. */
+function volunteer_admin_add_photos(PDO $pdo, array $report): void
+{
+    require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/volunteer_page.php';
+    $files = volunteer_page_files($_FILES);
+    $errors = [];
+    if (!$files) $errors[] = 'Изберете поне една снимка на бележка.';
+    foreach ($files as $f) {
+        $msg = volunteer_receipt_validate($f);
+        if ($msg !== null) $errors[] = $msg;
+    }
+    if ($errors) {
+        flash_set('error', 'Снимките не са добавени: ' . implode(' ', $errors));
+        return;
+    }
+    $ids = [];
+    $stored = [];
+    try {
+        $pdo->beginTransaction();
+        $ins = $pdo->prepare('INSERT INTO volunteer_expenses (report_id, photo_path) VALUES (?, ?)');
+        foreach ($files as $f) {
+            $path = volunteer_receipt_store($f, (int) date('Y'));
+            $stored[] = $path;
+            $ins->execute([$report['id'], $path]);
+            $ids[] = (int) $pdo->lastInsertId();
+        }
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        foreach ($stored as $p) @unlink(dirname(__DIR__) . '/' . $p);
+        error_log('volunteer add photos: ' . $e->getMessage());
+        flash_set('error', 'Снимките не можаха да бъдат записани. Опитайте отново.');
+        return;
+    }
+    foreach ($ids as $id) {
+        try { volunteer_receipt_read($pdo, $id); } catch (Throwable $e) { error_log('volunteer add photos read: ' . $e->getMessage()); }
+    }
+    flash_set('success', (count($ids) === 1 ? '1 снимка е добавена' : count($ids) . ' снимки са добавени') . ' към отчет № '
+        . volunteer_report_number_label((int) $report['number']) . '. Проверете прочетените суми.');
 }
 
 /** Save the admin's corrections to one row from $_POST, with a visible error when a value is wrong. */
@@ -108,7 +167,7 @@ function volunteer_expense_save_edit(PDO $pdo, int $id): void
 }
 
 // ── Filters ──────────────────────────────────────────────────────────────────
-$f_status = in_array($_GET['status'] ?? '', ['submitted', 'reimbursed', 'all'], true) ? $_GET['status'] : 'submitted';
+$f_status = in_array($_GET['status'] ?? '', ['submitted', 'reimbursed', 'cancelled', 'all'], true) ? $_GET['status'] : 'submitted';
 $f_case   = (int) ($_GET['case'] ?? 0);
 $f_vol    = (int) ($_GET['volunteer'] ?? 0);
 $f_report = (int) ($_GET['report'] ?? 0);
@@ -179,6 +238,7 @@ $read_badge = [
     <select id="f-status" name="status" style="<?= $inp ?>">
       <option value="submitted"<?= $f_status === 'submitted' ? ' selected' : '' ?>>За възстановяване</option>
       <option value="reimbursed"<?= $f_status === 'reimbursed' ? ' selected' : '' ?>>Възстановени</option>
+      <option value="cancelled"<?= $f_status === 'cancelled' ? ' selected' : '' ?>>Анулирани</option>
       <option value="all"<?= $f_status === 'all' ? ' selected' : '' ?>>Всички</option>
     </select></div>
   <div><label for="f-case" style="display:block;font-weight:600;font-size:.85rem;margin-bottom:.25rem;">Млад човек</label>
@@ -201,10 +261,10 @@ $read_badge = [
   </label>
 <?php endif; ?>
 
-<?php foreach ($reports as $r): $label = volunteer_report_number_label((int) $r['number']); $done = $r['status'] === 'reimbursed'; ?>
-<section style="<?= $card ?><?= $done ? 'opacity:.75;' : '' ?>" aria-label="Отчет № <?= h($label) ?>">
+<?php foreach ($reports as $r): $label = volunteer_report_number_label((int) $r['number']); $done = $r['status'] === 'reimbursed'; $cancelled = $r['status'] === 'cancelled'; $open = $r['status'] === 'submitted'; ?>
+<section style="<?= $card ?><?= $open ? '' : 'opacity:.75;' ?>" aria-label="Отчет № <?= h($label) ?>">
   <div style="display:flex;flex-wrap:wrap;gap:.5rem 1.25rem;align-items:center;margin-bottom:.75rem;">
-    <?php if (!$done): ?>
+    <?php if ($open): ?>
       <input type="checkbox" class="row-cb" value="<?= (int) $r['id'] ?>" aria-label="Избери отчет № <?= h($label) ?>" style="width:20px;height:20px;">
     <?php endif; ?>
     <strong style="font-size:1.1rem;">№ <?= h($label) ?></strong>
@@ -212,8 +272,8 @@ $read_badge = [
     <span><?= h($r['volunteer_name']) ?> → <strong><?= h($r['display_name']) ?></strong></span>
     <strong><?= h(volunteer_money((float) $r['total'])) ?></strong>
     <?php if ($r['over']): ?><span style="padding:.15rem .5rem;border-radius:999px;background:#fdf0ef;color:#9b2c1f;font-size:.8rem;font-weight:600;">над лимита</span><?php endif; ?>
-    <span style="padding:.15rem .5rem;border-radius:999px;font-size:.8rem;font-weight:600;<?= $done ? 'background:#e6f4ea;color:#1e5128;' : 'background:#fef3c7;color:#92400e;' ?>">
-      <?= $done ? 'възстановен ' . h(date('d.m.Y', strtotime((string) $r['reimbursed_at']))) : 'за възстановяване' ?>
+    <span style="padding:.15rem .5rem;border-radius:999px;font-size:.8rem;font-weight:600;<?= $done ? 'background:#e6f4ea;color:#1e5128;' : ($cancelled ? 'background:#f1f5f9;color:#475569;' : 'background:#fef3c7;color:#92400e;') ?>">
+      <?= $done ? 'възстановен ' . h(date('d.m.Y', strtotime((string) $r['reimbursed_at']))) : ($cancelled ? 'анулиран' : 'за възстановяване') ?>
     </span>
   </div>
   <div style="display:flex;flex-wrap:wrap;gap:.5rem 1.5rem;font-size:.9rem;margin-bottom:.75rem;color:#374151;">
@@ -262,6 +322,24 @@ $read_badge = [
     </tbody>
   </table>
   </div>
+  <?php if ($open): ?>
+  <div style="display:flex;flex-wrap:wrap;gap:.75rem 1.5rem;align-items:end;margin-top:.9rem;padding-top:.9rem;border-top:1px solid #f1f5f9;">
+    <form method="post" enctype="multipart/form-data" style="display:flex;flex-wrap:wrap;gap:.5rem;align-items:end;margin:0;">
+      <?= csrf_field() ?><input type="hidden" name="action" value="add_photos"><input type="hidden" name="report_id" value="<?= (int) $r['id'] ?>">
+      <input type="hidden" name="return_report" value="<?= (int) $r['id'] ?>">
+      <label style="font-size:.85rem;">Снимки на бележки<br>
+        <input type="file" name="receipts[]" accept="image/*" multiple required style="font-size:.85rem;max-width:260px;"></label>
+      <button type="submit" style="<?= $btn2 ?>">Добави снимки</button>
+    </form>
+    <form method="post" style="margin:0 0 0 auto;">
+      <?= csrf_field() ?><input type="hidden" name="action" value="cancel_report"><input type="hidden" name="report_id" value="<?= (int) $r['id'] ?>">
+      <?php foreach (['status' => $f_status, 'case' => $f_case ?: '', 'volunteer' => $f_vol ?: ''] as $k => $val): ?>
+        <input type="hidden" name="return_<?= $k ?>" value="<?= h((string) $val) ?>">
+      <?php endforeach; ?>
+      <button type="submit" style="<?= $btn2 ?>color:#9b2c1f;" data-confirm="Отчет № <?= h($label) ?> ще бъде анулиран: номерът остава, но не се плаща и не се брои в лимита. Това не може да се върне." data-confirm-ok="Анулирай">Анулирай отчета</button>
+    </form>
+  </div>
+  <?php endif; ?>
 </section>
 <?php endforeach; ?>
 
