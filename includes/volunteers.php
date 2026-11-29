@@ -150,3 +150,93 @@ function volunteer_money(float $amount): string
 {
     return '€' . number_format($amount, 2, '.', '');
 }
+
+/** Uppercase, no spaces, checksum verified (ISO 13616 mod 97) — or null. */
+function volunteer_iban_normalize(string $iban): ?string
+{
+    $iban = strtoupper(preg_replace('/\s+/', '', $iban));
+    if (!preg_match('/^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/', $iban)) return null;
+    $moved = substr($iban, 4) . substr($iban, 0, 4);
+    $rem = 0;
+    foreach (str_split($moved) as $ch) {
+        $digits = ctype_digit($ch) ? $ch : (string) (ord($ch) - 55);
+        foreach (str_split($digits) as $d) $rem = ($rem * 10 + (int) $d) % 97;
+    }
+    return $rem === 1 ? $iban : null;
+}
+
+/**
+ * The email to the organisation about a new report.
+ *
+ * @return array{subject:string, body:string}
+ */
+function volunteer_report_admin_email(int $number, string $volunteer_name, string $case_name, int $photo_count, int $report_id): array
+{
+    $label = volunteer_report_number_label($number);
+    $url   = rtrim(SITE_URL, '/') . '/admin/volunteer-expenses.php?report=' . $report_id;
+    $e     = static fn(string $s): string => htmlspecialchars($s, ENT_QUOTES, 'UTF-8');
+    $photos = $photo_count === 1 ? '1 снимка' : $photo_count . ' снимки';
+    return [
+        'subject' => 'Нов отчет за разходи № ' . $label . ' от ' . $volunteer_name,
+        'body'    => '<p>' . $e($volunteer_name) . ' изпрати отчет за разходи <strong>№ ' . $e($label) . '</strong> за '
+            . $e($case_name) . ' (' . $photos . ').</p>'
+            . '<p>Сайтът разчита бележките сам. Прегледай сумите и отбележи кога си превел парите:</p>'
+            . '<p><a href="' . $e($url) . '" style="color:#0387A5;">' . $e($url) . '</a></p>',
+    ];
+}
+
+/**
+ * The email to a volunteer whose reports were marked reimbursed.
+ *
+ * @param list<array{number:int, total:float}> $reports
+ * @return array{subject:string, body:string}
+ */
+function volunteer_reimbursed_email(string $volunteer_name, array $reports): array
+{
+    $e = static fn(string $s): string => htmlspecialchars($s, ENT_QUOTES, 'UTF-8');
+    $nums  = array_map(fn($r) => '№ ' . volunteer_report_number_label((int) $r['number']), $reports);
+    $total = array_sum(array_map(fn($r) => (float) $r['total'], $reports));
+    $items = '';
+    foreach ($reports as $r) {
+        $items .= '<li>Отчет № ' . $e(volunteer_report_number_label((int) $r['number'])) . ' — ' . $e(volunteer_money((float) $r['total'])) . '</li>';
+    }
+    return [
+        'subject' => 'Преведохме ти парите по отчет ' . implode(', ', $nums),
+        'body'    => '<p>Здравей, ' . $e($volunteer_name) . '!</p>'
+            . '<p>Преведохме ти ' . $e(volunteer_money($total)) . ' по сметката, която ни даде:</p><ul>' . $items . '</ul>'
+            . '<p>Основанието на превода е „' . $e(volunteer_transfer_reference((int) $reports[0]['number'])) . '“'
+            . (count($reports) > 1 ? ' (и следващите номера)' : '') . '.</p>'
+            . '<p>Благодарим ти, че помагаш!</p>',
+    ];
+}
+
+/** The guide as the organisation wrote it in Admin → Доброволци, else the sample. */
+function volunteer_guide_html(string $lang = 'bg'): string
+{
+    $key = $lang === 'en' ? 'volunteers_guide_en' : 'volunteers_guide_bg';
+    $own = function_exists('setting_get') ? trim(setting_get($key)) : '';
+    return $own !== '' ? $own : volunteer_guide_default($lang);
+}
+
+/** A neutral sample: each organisation describes its own city's transport. */
+function volunteer_guide_default(string $lang = 'bg'): string
+{
+    if ($lang === 'en') {
+        return '<h2>Transport</h2>'
+            . '<p>Here the organisation describes where and how to get transport cards for {{ime}}: which office, which documents, which discounts.</p>'
+            . '<h2>How you get your money back</h2>'
+            . '<ol><li>Keep the till receipt.</li>'
+            . '<li>Photograph only the receipt — never ID cards, transport cards or documents.</li>'
+            . '<li>Open your link: {{link}}, choose {{ime}}, add the photos and press „Send“.</li>'
+            . '<li>We transfer the money within 7 days and email you when it is done.</li></ol>'
+            . '<p>Left for {{ime}}: {{ostatak}}.</p>';
+    }
+    return '<h2>Транспорт</h2>'
+        . '<p>Тук организацията описва къде и как се вадят карти за транспорт за {{ime}}: коя каса, какви документи, какви отстъпки.</p>'
+        . '<h2>Как си връщаш парите</h2>'
+        . '<ol><li>Пази касовата бележка.</li>'
+        . '<li>Снимай само бележката — не лични карти, карти за транспорт или документи.</li>'
+        . '<li>Отвори линка си: {{link}}, избери {{ime}}, добави снимките и натисни „Изпрати“.</li>'
+        . '<li>Превеждаме парите до 7 дни и ти пишем по имейл, когато са преведени.</li></ol>'
+        . '<p>Остават за {{ime}}: {{ostatak}}.</p>';
+}

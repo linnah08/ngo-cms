@@ -110,7 +110,7 @@ final class VolunteersCoreTest extends TestCase
     {
         $a = $this->volunteer();
         $b = $this->volunteer();
-        $mine   = volunteer_case_create($this->pdo(), 'Ивайло Р.', $a['id']);
+        $mine   = volunteer_case_create($this->pdo(), 'Петър П.', $a['id']);
         $closed = volunteer_case_create($this->pdo(), 'Затворен С.', $a['id']);
         $this->pdo()->exec("UPDATE volunteer_cases SET closed_at = NOW() WHERE id = $closed");
         volunteer_case_create($this->pdo(), 'Чужд Т.', $b['id']);
@@ -122,7 +122,7 @@ final class VolunteersCoreTest extends TestCase
     {
         setting_delete('volunteers_case_limit');
         $v = $this->volunteer();
-        $case_id = volunteer_case_create($this->pdo(), 'Ивайло Р.', $v['id']);
+        $case_id = volunteer_case_create($this->pdo(), 'Петър П.', $v['id']);
         $r = volunteer_report_create($this->pdo(), $v['id'], $case_id);
         $ins = $this->pdo()->prepare("INSERT INTO volunteer_expenses (report_id, photo_path, amount, read_status) VALUES (?, 'x.jpg', ?, 'read')");
         foreach (['80.63', '1.50', '25.40'] as $amt) $ins->execute([$r['id'], $amt]);
@@ -134,7 +134,7 @@ final class VolunteersCoreTest extends TestCase
     public function test_report_numbers_are_sequential(): void
     {
         $v = $this->volunteer();
-        $case_id = volunteer_case_create($this->pdo(), 'Ивайло Р.', $v['id']);
+        $case_id = volunteer_case_create($this->pdo(), 'Петър П.', $v['id']);
         $first  = volunteer_report_create($this->pdo(), $v['id'], $case_id);
         $second = volunteer_report_create($this->pdo(), $v['id'], $case_id);
         $this->assertSame($first['number'] + 1, $second['number']);
