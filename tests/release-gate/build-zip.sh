@@ -19,10 +19,12 @@ OUT="${1:?usage: build-zip.sh <output.zip>}"
 php -r '
 $root        = getcwd();
 $dirPrefixes = [".git", ".github", "tests", "node_modules", ".githooks", "relay", "docs",
+                // Tools we build with, not the site: Claude and Semgrep rules.
+                ".claude", ".semgrep",
                 // Site-owned: the pages an admin created (Admin → Страници).
                 "content/pages", "assets/images/pages/created"];
 $exactFiles  = ["phpunit.xml", "playwright.config.js", "package.json", "package-lock.json", "deploy.php",
-                "CLAUDE.md", ".gitignore",
+                "CLAUDE.md", ".gitignore", ".semgrepignore",
                 // Site-owned: a site keeps its own theme and wording here, and a
                 // release must never carry (and so overwrite) one.
                 "includes/themes-site.php", "content/bg/strings.site.json", "content/en/strings.site.json",
@@ -61,6 +63,7 @@ zip -rq "$OUT" . \
      "*.zip" ".phpunit*" "phpunit.xml" "playwright.config.js" \
      "package.json" "package-lock.json" ".githooks/*" "deploy.php" \
      "relay/*" "docs/*" "CLAUDE.md" ".gitignore" \
+     ".claude/*" ".semgrep/*" ".semgrepignore" \
      "includes/themes-site.php" "content/bg/strings.site.json" "content/en/strings.site.json" \
      "content/centres.json" "content/impact.json" "content/partners.json" \
      "content/pages/*" "assets/images/pages/created/*"
