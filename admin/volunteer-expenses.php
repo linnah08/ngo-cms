@@ -1,0 +1,272 @@
+<?php
+/**
+ * Admin → Разходи на доброволци: every report with its incoming number, the
+ * expenses read from its receipt photos (correctable), the volunteer's IBAN
+ * and the transfer reference; filters, and marking many reports reimbursed at
+ * once. Module "volunteers".
+ */
+$page_title_admin = 'Разходи на доброволци';
+$active_nav       = 'volunteer-expenses';
+require_once $_SERVER['DOCUMENT_ROOT'] . '/config.php';
+require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/settings.php';
+require_once $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/db.php';
+require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/volunteers.php';
+
+admin_require_login();
+admin_require_admin();
+module_admin_guard('volunteers');
+
+$pdo = get_pdo();
+
+// Keep the admin's filters across a save.
+$filter_keys = ['status', 'case', 'volunteer', 'report'];
+$back = static function () use ($filter_keys): string {
+    $q = [];
+    foreach ($filter_keys as $k) {
+        $v = $_POST['return_' . $k] ?? $_GET[$k] ?? '';
+        if (is_string($v) && $v !== '') $q[$k] = $v;
+    }
+    return '/admin/volunteer-expenses.php' . ($q ? '?' . http_build_query($q) : '');
+};
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    if (!csrf_verify()) {
+        http_response_code(400);
+        exit('Страницата беше отворена твърде дълго. Презаредете я и опитайте отново.');
+    }
+    $action = (string) ($_POST['action'] ?? '');
+    if ($action === 'reimburse') {
+        $ids = is_array($_POST['ids'] ?? null) ? $_POST['ids'] : [];
+        if (!$ids) {
+            flash_set('error', 'Не сте избрали отчети.');
+        } else {
+            $n = volunteer_reports_mark_reimbursed($pdo, $ids, (int) (admin_user()['id'] ?? 0));
+            flash_set('success', $n === 1 ? '1 отчет е отбелязан като възстановен. Доброволецът получи имейл.'
+                                          : $n . ' отчета са отбелязани като възстановени. Доброволците получиха имейл.');
+        }
+    } elseif ($action === 'edit_row') {
+        $id     = (int) ($_POST['expense_id'] ?? 0);
+        $date   = trim((string) ($_POST['expense_date'] ?? ''));
+        $amount = trim(str_replace([',', ' '], ['.', ''], (string) ($_POST['amount'] ?? '')));
+        $cat    = (string) ($_POST['category'] ?? '');
+        $fund   = (string) ($_POST['funding_source'] ?? '');
+        $desc   = mb_substr(trim((string) ($_POST['description'] ?? '')), 0, 255);
+        $errors = [];
+        $date_ok = $date === '' || (preg_match('/^\d{4}-\d{2}-\d{2}$/', $date) && checkdate((int) substr($date, 5, 2), (int) substr($date, 8, 2), (int) substr($date, 0, 4)));
+        if (!$date_ok) $errors[] = 'датата';
+        if ($amount === '' || !is_numeric($amount) || (float) $amount <= 0 || (float) $amount > 99999) $errors[] = 'сумата';
+        if (!isset(VOLUNTEER_CATEGORIES[$cat])) $errors[] = 'вида разход';
+        if ($fund !== '' && !isset(VOLUNTEER_FUNDING_SOURCES[$fund])) $errors[] = 'източника';
+        if ($errors) {
+            flash_set('error', 'Редът не е запазен — проверете ' . implode(', ', $errors) . '.');
+        } else {
+            $pdo->prepare("UPDATE volunteer_expenses SET expense_date = ?, amount = ?, category = ?, description = ?, funding_source = ?, read_status = 'edited' WHERE id = ?")
+                ->execute([$date === '' ? null : $date, round((float) $amount, 2), $cat, $desc, $fund === '' ? null : $fund, $id]);
+            flash_set('success', 'Редът е запазен.');
+        }
+    } else {
+        flash_set('error', 'Непознато действие. Презаредете страницата и опитайте отново.');
+    }
+    header('Location: ' . $back());
+    http_response_code(302);
+    exit;
+}
+
+// ── Filters ──────────────────────────────────────────────────────────────────
+$f_status = in_array($_GET['status'] ?? '', ['submitted', 'reimbursed', 'all'], true) ? $_GET['status'] : 'submitted';
+$f_case   = (int) ($_GET['case'] ?? 0);
+$f_vol    = (int) ($_GET['volunteer'] ?? 0);
+$f_report = (int) ($_GET['report'] ?? 0);
+
+$where = [];
+$args  = [];
+if ($f_report > 0) {
+    $where[] = 'r.id = ?'; $args[] = $f_report;
+} else {
+    if ($f_status !== 'all') { $where[] = 'r.status = ?'; $args[] = $f_status; }
+    if ($f_case > 0)         { $where[] = 'r.case_id = ?'; $args[] = $f_case; }
+    if ($f_vol > 0)          { $where[] = 'r.volunteer_id = ?'; $args[] = $f_vol; }
+}
+$st = $pdo->prepare('SELECT r.*, v.name AS volunteer_name, v.iban, c.display_name, c.limit_eur, c.id AS case_id
+                       FROM volunteer_reports r
+                       JOIN volunteers v ON v.id = r.volunteer_id
+                       JOIN volunteer_cases c ON c.id = r.case_id'
+                   . ($where ? ' WHERE ' . implode(' AND ', $where) : '') . ' ORDER BY r.number DESC LIMIT 200');
+$st->execute($args);
+$reports = $st->fetchAll(PDO::FETCH_ASSOC);
+
+$rows_by_report = [];
+if ($reports) {
+    $ids = array_column($reports, 'id');
+    $in  = implode(',', array_fill(0, count($ids), '?'));
+    $q = $pdo->prepare("SELECT * FROM volunteer_expenses WHERE report_id IN ($in) ORDER BY id");
+    $q->execute($ids);
+    foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $row) $rows_by_report[(int) $row['report_id']][] = $row;
+}
+$case_cache = [];
+foreach ($reports as &$r) {
+    $r['rows']  = $rows_by_report[(int) $r['id']] ?? [];
+    $r['total'] = round(array_sum(array_map(fn($x) => (float) $x['amount'], $r['rows'])), 2);
+    $cid = (int) $r['case_id'];
+    $case_cache[$cid] ??= volunteer_case_spent($pdo, $cid) > volunteer_case_limit(['limit_eur' => $r['limit_eur']]);
+    $r['over'] = $case_cache[$cid];
+}
+unset($r);
+
+$all_cases = $pdo->query('SELECT id, display_name FROM volunteer_cases ORDER BY display_name')->fetchAll(PDO::FETCH_ASSOC);
+$all_vols  = $pdo->query('SELECT id, name FROM volunteers ORDER BY name')->fetchAll(PDO::FETCH_ASSOC);
+
+$flashes = flash_get();
+require_once $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/admin-header.php';
+
+$card = 'background:#fff;border:1px solid #e5e7eb;border-radius:10px;padding:1rem 1.25rem;margin-bottom:1.25rem;';
+$inp  = 'box-sizing:border-box;min-height:38px;padding:.4rem .55rem;border:1px solid #cbd5e1;border-radius:6px;font-size:.9rem;';
+$btn2 = 'display:inline-block;min-height:36px;padding:.35rem .75rem;border-radius:6px;border:1px solid #cbd5e1;background:#fff;color:#1f2937;cursor:pointer;font-size:.85rem;';
+$read_badge = [
+    'pending' => ['чете се…', '#92400e', '#fef3c7'],
+    'read'    => ['разчетено', '#1e5128', '#e6f4ea'],
+    'edited'  => ['поправено', '#1e3a8a', '#e0e7ff'],
+    'failed'  => ['попълни ръчно', '#9b2c1f', '#fdf0ef'],
+    'manual'  => ['попълни ръчно', '#9b2c1f', '#fdf0ef'],
+];
+?>
+<h1 style="font-size:1.5rem;margin:0 0 .5rem;">Разходи на доброволци</h1>
+<p style="margin:0 0 1.25rem;color:#4b5563;line-height:1.6;max-width:760px;">Сайтът разчита бележките сам. Проверете сумите срещу снимката, преведете парите с основанието от отчета и отбележете отчета като възстановен — доброволецът получава имейл.</p>
+
+<?php foreach ($flashes as $f): $ok = ($f['type'] ?? '') === 'success'; ?>
+  <div role="<?= $ok ? 'status' : 'alert' ?>" style="padding:.9rem 1.25rem;border-radius:8px;margin-bottom:1rem;line-height:1.5;<?= $ok ? 'background:#e6f4ea;border:1px solid #a8d5b0;color:#1e5128;' : 'background:#fdf0ef;border:1px solid #f0c4c0;color:#9b2c1f;' ?>">
+    <?= $ok ? '✓ ' : '' ?><?= h((string) $f['message']) ?>
+  </div>
+<?php endforeach; ?>
+
+<form method="get" style="<?= $card ?>display:flex;flex-wrap:wrap;gap:.75rem;align-items:end;">
+  <div><label for="f-status" style="display:block;font-weight:600;font-size:.85rem;margin-bottom:.25rem;">Статус</label>
+    <select id="f-status" name="status" style="<?= $inp ?>">
+      <option value="submitted"<?= $f_status === 'submitted' ? ' selected' : '' ?>>За възстановяване</option>
+      <option value="reimbursed"<?= $f_status === 'reimbursed' ? ' selected' : '' ?>>Възстановени</option>
+      <option value="all"<?= $f_status === 'all' ? ' selected' : '' ?>>Всички</option>
+    </select></div>
+  <div><label for="f-case" style="display:block;font-weight:600;font-size:.85rem;margin-bottom:.25rem;">Млад човек</label>
+    <select id="f-case" name="case" style="<?= $inp ?>"><option value="">Всички</option>
+      <?php foreach ($all_cases as $c): ?><option value="<?= (int) $c['id'] ?>"<?= $f_case === (int) $c['id'] ? ' selected' : '' ?>><?= h($c['display_name']) ?></option><?php endforeach; ?>
+    </select></div>
+  <div><label for="f-vol" style="display:block;font-weight:600;font-size:.85rem;margin-bottom:.25rem;">Доброволец</label>
+    <select id="f-vol" name="volunteer" style="<?= $inp ?>"><option value="">Всички</option>
+      <?php foreach ($all_vols as $v): ?><option value="<?= (int) $v['id'] ?>"<?= $f_vol === (int) $v['id'] ? ' selected' : '' ?>><?= h($v['name']) ?></option><?php endforeach; ?>
+    </select></div>
+  <div><button type="submit" style="<?= $btn2 ?>">Покажи</button>
+    <?php if ($f_report > 0 || $f_case || $f_vol || $f_status !== 'submitted'): ?><a href="/admin/volunteer-expenses.php" style="margin-left:.5rem;font-size:.85rem;">Изчисти</a><?php endif; ?></div>
+</form>
+
+<?php if (!$reports): ?>
+  <p style="<?= $card ?>color:#4b5563;margin-top:0;">Няма отчети, които да отговарят на филтъра.</p>
+<?php else: ?>
+  <label style="display:inline-flex;align-items:center;gap:.5rem;margin:0 0 .75rem;font-size:.9rem;">
+    <input type="checkbox" id="select-all" style="width:20px;height:20px;"> Избери всички показани за възстановяване
+  </label>
+<?php endif; ?>
+
+<?php foreach ($reports as $r): $label = volunteer_report_number_label((int) $r['number']); $done = $r['status'] === 'reimbursed'; ?>
+<section style="<?= $card ?><?= $done ? 'opacity:.75;' : '' ?>" aria-label="Отчет № <?= h($label) ?>">
+  <div style="display:flex;flex-wrap:wrap;gap:.5rem 1.25rem;align-items:center;margin-bottom:.75rem;">
+    <?php if (!$done): ?>
+      <input type="checkbox" class="row-cb" value="<?= (int) $r['id'] ?>" aria-label="Избери отчет № <?= h($label) ?>" style="width:20px;height:20px;">
+    <?php endif; ?>
+    <strong style="font-size:1.1rem;">№ <?= h($label) ?></strong>
+    <span><?= h(date('d.m.Y', strtotime((string) $r['submitted_at']))) ?></span>
+    <span><?= h($r['volunteer_name']) ?> → <strong><?= h($r['display_name']) ?></strong></span>
+    <strong><?= h(volunteer_money((float) $r['total'])) ?></strong>
+    <?php if ($r['over']): ?><span style="padding:.15rem .5rem;border-radius:999px;background:#fdf0ef;color:#9b2c1f;font-size:.8rem;font-weight:600;">над лимита</span><?php endif; ?>
+    <span style="padding:.15rem .5rem;border-radius:999px;font-size:.8rem;font-weight:600;<?= $done ? 'background:#e6f4ea;color:#1e5128;' : 'background:#fef3c7;color:#92400e;' ?>">
+      <?= $done ? 'възстановен ' . h(date('d.m.Y', strtotime((string) $r['reimbursed_at']))) : 'за възстановяване' ?>
+    </span>
+  </div>
+  <div style="display:flex;flex-wrap:wrap;gap:.5rem 1.5rem;font-size:.9rem;margin-bottom:.75rem;color:#374151;">
+    <span>IBAN: <strong><?= $r['iban'] ? h($r['iban']) : '—' ?></strong></span>
+    <span>Основание: <strong id="ref-<?= (int) $r['id'] ?>"><?= h(volunteer_transfer_reference((int) $r['number'])) ?></strong>
+      <button type="button" style="<?= $btn2 ?>min-height:30px;padding:.15rem .5rem;" data-copy-text="<?= h(volunteer_transfer_reference((int) $r['number'])) ?>">Копирай</button></span>
+  </div>
+  <div style="overflow-x:auto;">
+  <table style="width:100%;border-collapse:collapse;font-size:.88rem;">
+    <thead><tr style="text-align:left;border-bottom:1px solid #e5e7eb;">
+      <th style="padding:.4rem;">Снимка</th><th style="padding:.4rem;">Дата</th><th style="padding:.4rem;">Сума (€)</th><th style="padding:.4rem;">Вид</th><th style="padding:.4rem;">Описание</th><th style="padding:.4rem;">Източник</th><th style="padding:.4rem;"></th>
+    </tr></thead>
+    <tbody>
+    <?php foreach ($r['rows'] as $row): $b = $read_badge[$row['read_status']] ?? $read_badge['manual']; $fid = 'row-' . (int) $row['id']; ?>
+      <tr style="border-bottom:1px solid #f1f5f9;vertical-align:top;">
+        <td style="padding:.4rem;"><a href="/admin/volunteer-receipt.php?id=<?= (int) $row['id'] ?>" target="_blank" rel="noopener">Виж снимката</a><br>
+          <span style="display:inline-block;margin-top:.25rem;padding:.1rem .45rem;border-radius:999px;font-size:.75rem;font-weight:600;color:<?= $b[1] ?>;background:<?= $b[2] ?>;"><?= h($b[0]) ?></span></td>
+        <td style="padding:.4rem;"><input form="<?= $fid ?>" type="date" name="expense_date" value="<?= h((string) $row['expense_date']) ?>" aria-label="Дата" style="<?= $inp ?>width:9.5rem;"></td>
+        <td style="padding:.4rem;"><input form="<?= $fid ?>" name="amount" inputmode="decimal" required value="<?= h((string) $row['amount']) ?>" aria-label="Сума в евро" style="<?= $inp ?>width:6rem;"></td>
+        <td style="padding:.4rem;"><select form="<?= $fid ?>" name="category" aria-label="Вид разход" style="<?= $inp ?>">
+          <?php foreach (VOLUNTEER_CATEGORIES as $k => $l): ?><option value="<?= h($k) ?>"<?= ($row['category'] ?: 'other') === $k ? ' selected' : '' ?>><?= h($l) ?></option><?php endforeach; ?>
+        </select></td>
+        <td style="padding:.4rem;"><input form="<?= $fid ?>" name="description" maxlength="255" value="<?= h((string) $row['description']) ?>" aria-label="Описание" style="<?= $inp ?>width:100%;min-width:12rem;"></td>
+        <td style="padding:.4rem;"><select form="<?= $fid ?>" name="funding_source" aria-label="Източник на парите" style="<?= $inp ?>">
+          <option value="">—</option>
+          <?php foreach (VOLUNTEER_FUNDING_SOURCES as $k => $l): ?><option value="<?= h($k) ?>"<?= $row['funding_source'] === $k ? ' selected' : '' ?>><?= h($l) ?></option><?php endforeach; ?>
+        </select></td>
+        <td style="padding:.4rem;">
+          <form id="<?= $fid ?>" method="post" style="margin:0;">
+            <?= csrf_field() ?><input type="hidden" name="action" value="edit_row"><input type="hidden" name="expense_id" value="<?= (int) $row['id'] ?>">
+            <?php foreach (['status' => $f_status, 'case' => $f_case ?: '', 'volunteer' => $f_vol ?: '', 'report' => $f_report ?: ''] as $k => $val): ?>
+              <input type="hidden" name="return_<?= $k ?>" value="<?= h((string) $val) ?>">
+            <?php endforeach; ?>
+            <button type="submit" style="<?= $btn2 ?>">Запази</button>
+          </form>
+        </td>
+      </tr>
+    <?php endforeach; ?>
+    </tbody>
+  </table>
+  </div>
+</section>
+<?php endforeach; ?>
+
+<div id="bulk-bar" role="region" aria-label="Действия с избраните"
+     style="position:fixed;bottom:0;left:0;right:0;background:#1a1a2e;color:#fff;padding:.85rem 1rem;display:none;flex-wrap:wrap;align-items:center;gap:.6rem;z-index:1000;box-shadow:0 -2px 8px rgba(0,0,0,.3);">
+  <span id="bulk-count" aria-live="polite" style="font-weight:600;">0 избрани</span>
+  <button type="button" id="bulk-reimburse" class="btn btn--primary" style="min-height:44px;">Отбележи като възстановени</button>
+  <button type="button" id="bulk-clear" class="btn-link" style="color:#ddd;margin-left:auto;min-height:44px;">✕ Изчисти избора</button>
+</div>
+<form id="bulk-form" method="post" style="display:none;">
+  <?= csrf_field() ?><input type="hidden" name="action" value="reimburse">
+  <?php foreach (['status' => $f_status, 'case' => $f_case ?: '', 'volunteer' => $f_vol ?: ''] as $k => $val): ?>
+    <input type="hidden" name="return_<?= $k ?>" value="<?= h((string) $val) ?>">
+  <?php endforeach; ?>
+</form>
+
+<script>
+(function () {
+  var all = document.getElementById('select-all'), bar = document.getElementById('bulk-bar'), count = document.getElementById('bulk-count');
+  function boxes() { return Array.prototype.slice.call(document.querySelectorAll('.row-cb')); }
+  function picked() { return boxes().filter(function (b) { return b.checked; }); }
+  function update() {
+    var n = picked().length;
+    bar.style.display = n ? 'flex' : 'none';
+    count.textContent = n === 1 ? '1 избран отчет' : n + ' избрани отчета';
+    if (all) { all.checked = n > 0 && n === boxes().length; all.indeterminate = n > 0 && n < boxes().length; }
+  }
+  if (all) all.addEventListener('change', function () { boxes().forEach(function (b) { b.checked = all.checked; }); update(); });
+  boxes().forEach(function (b) { b.addEventListener('change', update); });
+  document.getElementById('bulk-clear').addEventListener('click', function () { boxes().forEach(function (b) { b.checked = false; }); update(); });
+  document.getElementById('bulk-reimburse').addEventListener('click', async function () {
+    var sel = picked();
+    if (!sel.length) return;
+    var msg = 'Отбелязвате ' + (sel.length === 1 ? '1 отчет' : sel.length + ' отчета') + ' като възстановени. Направете го, след като сте превели парите — доброволците ще получат имейл.';
+    if (window._adminConfirm && !(await window._adminConfirm(msg, 'Отбележи'))) return;
+    var form = document.getElementById('bulk-form');
+    sel.forEach(function (b) { var i = document.createElement('input'); i.type = 'hidden'; i.name = 'ids[]'; i.value = b.value; form.appendChild(i); });
+    form.submit();
+  });
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest('[data-copy-text]');
+    if (!b) return;
+    var text = b.getAttribute('data-copy-text');
+    if (navigator.clipboard) navigator.clipboard.writeText(text);
+    var old = b.textContent; b.textContent = 'Копирано ✓';
+    setTimeout(function () { b.textContent = old; }, 2000);
+  });
+})();
+</script>
+<?php require_once $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/admin-footer.php'; ?>

@@ -15,6 +15,7 @@
 
 require_once __DIR__ . '/volunteers.php';
 require_once __DIR__ . '/settings.php';
+require_once __DIR__ . '/images.php';
 if (!function_exists('claude_is_configured')) {
     require_once __DIR__ . '/ai_keywords.php';
 }
@@ -64,6 +65,8 @@ function volunteer_receipt_store(array $file, int $year): string
     $tmp  = (string) $file['tmp_name'];
     $ok = is_uploaded_file($tmp) ? move_uploaded_file($tmp, $dest) : copy($tmp, $dest);
     if (!$ok) throw new RuntimeException('Снимката не можа да бъде записана.');
+    // A phone photo shows sideways once GD touches it unless it is turned upright.
+    if ($ext === 'jpg') image_fix_orientation($dest);
     return 'documents/volunteer_receipts/' . $year . '/' . $name;
 }
 

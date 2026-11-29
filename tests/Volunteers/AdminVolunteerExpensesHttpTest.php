@@ -1,0 +1,212 @@
+<?php
+declare(strict_types=1);
+
+use PHPUnit\Framework\TestCase;
+use PHPUnit\Framework\Attributes\Group;
+
+/** Admin → Разходи на доброволци and the receipt download, run for real per request. */
+#[Group('volunteers')]
+final class AdminVolunteerExpensesHttpTest extends TestCase
+{
+    private static ?PDO $pdo = null;
+    private static array $volunteer_ids = [];
+    private static array $files = [];
+
+    public static function setUpBeforeClass(): void
+    {
+        require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/volunteer_receipts.php';
+        require_once __DIR__ . '/volunteers_test_helpers.php';
+        if (!test_db_available()) return;
+        self::$pdo = get_pdo();
+        try {
+            self::$pdo->query('SELECT 1 FROM volunteer_expenses LIMIT 1');
+        } catch (PDOException) {
+            self::$pdo = null;
+        }
+    }
+
+    public static function tearDownAfterClass(): void
+    {
+        foreach (self::$files as $f) @unlink($f);
+        if (self::$pdo) volunteers_test_cleanup(self::$pdo, self::$volunteer_ids);
+    }
+
+    protected function setUp(): void
+    {
+        if (!self::$pdo) $this->markTestSkipped('Volunteers tables not available');
+        skip_unless_modules_on('volunteers');
+    }
+
+    /**
+     * A volunteer, a case and one report with the given amounts.
+     * @return array{volunteer:int, case:int, report:int, number:int, rows:int[]}
+     */
+    private function report(array $amounts, string $case_name = 'Петър П.', ?float $limit = null, string $vol_name = 'Разходи Тест'): array
+    {
+        $v = volunteer_create(self::$pdo, $vol_name, 'e' . bin2hex(random_bytes(3)) . '@test.local', '');
+        self::$volunteer_ids[] = $v['id'];
+        self::$pdo->prepare('UPDATE volunteers SET iban = ? WHERE id = ?')->execute(['GB82WEST12345698765432', $v['id']]);
+        $case = volunteer_case_create(self::$pdo, $case_name, $v['id'], $limit);
+        $r = volunteer_report_create(self::$pdo, $v['id'], $case);
+        $rows = [];
+        $ins = self::$pdo->prepare("INSERT INTO volunteer_expenses (report_id, photo_path, amount, read_status, category) VALUES (?, 'documents/volunteer_receipts/2026/" . str_repeat('a', 32) . ".jpg', ?, 'read', 'transport')");
+        foreach ($amounts as $a) { $ins->execute([$r['id'], $a]); $rows[] = (int) self::$pdo->lastInsertId(); }
+        return ['volunteer' => $v['id'], 'case' => $case, 'report' => $r['id'], 'number' => $r['number'], 'rows' => $rows];
+    }
+
+    private function page(array $get = []): string
+    {
+        $r = run_admin_page('admin/volunteer-expenses.php', [], ['method' => 'GET', 'get' => $get]);
+        $this->assertSame(200, $r['status'], $r['body']);
+        return $r['body'];
+    }
+
+    public function test_requires_admin(): void
+    {
+        $this->assertSame(302, run_admin_page('admin/volunteer-expenses.php', [], ['method' => 'GET', 'role' => null])['status']);
+        $this->assertSame(403, run_admin_page('admin/volunteer-expenses.php', [], ['method' => 'GET', 'role' => 'author'])['status']);
+    }
+
+    public function test_lists_report_with_number_total_iban_and_reference(): void
+    {
+        $r = $this->report(['80.63', '1.50', '25.40']);
+        $body = $this->page(['report' => (string) $r['report']]);
+        $label = volunteer_report_number_label($r['number']);
+        $this->assertStringContainsString('№ ' . $label, $body);
+        $this->assertStringContainsString('€107.53', $body);
+        $this->assertStringContainsString('GB82WEST12345698765432', $body);
+        $this->assertStringContainsString(h(volunteer_transfer_reference($r['number'])), $body);
+        $this->assertStringContainsString('id="select-all"', $body);
+        $this->assertStringContainsString('class="row-cb"', $body);
+    }
+
+    public function test_filters_narrow_rows(): void
+    {
+        $a = $this->report(['10.00'], 'Филтър А.', vol_name: 'Доброволка Едно');
+        $b = $this->report(['20.00'], 'Филтър Б.', vol_name: 'Доброволка Две');
+        $card = fn(array $r) => 'aria-label="Отчет № ' . volunteer_report_number_label($r['number']) . '"';
+        $body = $this->page(['case' => (string) $a['case']]);
+        $this->assertStringContainsString($card($a), $body);
+        $this->assertStringNotContainsString($card($b), $body);
+
+        $body = $this->page(['volunteer' => (string) $b['volunteer']]);
+        $this->assertStringContainsString($card($b), $body);
+        $this->assertStringNotContainsString($card($a), $body);
+
+        volunteer_reports_mark_reimbursed(self::$pdo, [$a['report']], 0, false);
+        $body = $this->page(['status' => 'submitted', 'volunteer' => (string) $a['volunteer']]);
+        $this->assertStringNotContainsString('№ ' . volunteer_report_number_label($a['number']), $body);
+        $body = $this->page(['status' => 'reimbursed', 'volunteer' => (string) $a['volunteer']]);
+        $this->assertStringContainsString('№ ' . volunteer_report_number_label($a['number']), $body);
+    }
+
+    public function test_manual_rows_are_flagged(): void
+    {
+        $r = $this->report(['5.00']);
+        self::$pdo->exec("UPDATE volunteer_expenses SET read_status = 'failed', amount = NULL WHERE id = " . $r['rows'][0]);
+        $this->assertStringContainsString('попълни ръчно', $this->page(['report' => (string) $r['report']]));
+    }
+
+    public function test_edit_marks_edited(): void
+    {
+        $r = $this->report(['5.00']);
+        $res = run_admin_page('admin/volunteer-expenses.php', ['action' => 'edit_row', 'expense_id' => (string) $r['rows'][0],
+            'expense_date' => '2026-11-29', 'amount' => '7,25', 'category' => 'food', 'description' => 'Сандвич', 'funding_source' => 'bazaar']);
+        $this->assertSame(302, $res['status'], $res['body']);
+        $row = self::$pdo->query('SELECT * FROM volunteer_expenses WHERE id = ' . $r['rows'][0])->fetch(PDO::FETCH_ASSOC);
+        $this->assertSame('7.25', $row['amount']);
+        $this->assertSame('food', $row['category']);
+        $this->assertSame('bazaar', $row['funding_source']);
+        $this->assertSame('edited', $row['read_status']);
+    }
+
+    public function test_edit_rejects_bad_values(): void
+    {
+        $r = $this->report(['5.00']);
+        run_admin_page('admin/volunteer-expenses.php', ['action' => 'edit_row', 'expense_id' => (string) $r['rows'][0],
+            'expense_date' => 'вчера', 'amount' => '-3', 'category' => 'hack', 'description' => '', 'funding_source' => 'x']);
+        $row = self::$pdo->query('SELECT * FROM volunteer_expenses WHERE id = ' . $r['rows'][0])->fetch(PDO::FETCH_ASSOC);
+        $this->assertSame('5.00', $row['amount']);
+        $this->assertSame('read', $row['read_status']);
+    }
+
+    public function test_over_limit_badge(): void
+    {
+        $r = $this->report(['100.00', '60.00'], 'Над Лимит', 150.0);
+        $this->assertStringContainsString('над лимита', $this->page(['report' => (string) $r['report']]));
+    }
+
+    public function test_bulk_reimburse_sets_status(): void
+    {
+        $a = $this->report(['10.00']);
+        $b = $this->report(['20.00']);
+        $res = run_admin_page('admin/volunteer-expenses.php', ['action' => 'reimburse', 'ids' => [(string) $a['report'], (string) $b['report']]]);
+        $this->assertSame(302, $res['status'], $res['body']);
+        $st = self::$pdo->query('SELECT status, reimbursed_at FROM volunteer_reports WHERE id IN (' . $a['report'] . ',' . $b['report'] . ')')->fetchAll(PDO::FETCH_ASSOC);
+        $this->assertSame(['reimbursed', 'reimbursed'], array_column($st, 'status'));
+        $this->assertNotNull($st[0]['reimbursed_at']);
+    }
+
+    public function test_reimburse_skips_already_reimbursed_and_groups_per_volunteer(): void
+    {
+        $a = $this->report(['10.00']);
+        $sent = [];
+        $mailer = function (string $to, string $subject, string $body) use (&$sent) { $sent[] = [$to, $subject]; return true; };
+        $this->assertSame(1, volunteer_reports_mark_reimbursed(self::$pdo, [$a['report']], 0, true, $mailer));
+        $this->assertSame(0, volunteer_reports_mark_reimbursed(self::$pdo, [$a['report']], 0, true, $mailer));
+        $this->assertCount(1, $sent, 'one email, not two');
+
+        // Two reports of the same volunteer → one email naming both.
+        $v = volunteer_create(self::$pdo, 'Две Отчета', 'two' . bin2hex(random_bytes(3)) . '@test.local', '');
+        self::$volunteer_ids[] = $v['id'];
+        $case = volunteer_case_create(self::$pdo, 'Х Х.', $v['id']);
+        $r1 = volunteer_report_create(self::$pdo, $v['id'], $case);
+        $r2 = volunteer_report_create(self::$pdo, $v['id'], $case);
+        $sent = [];
+        $this->assertSame(2, volunteer_reports_mark_reimbursed(self::$pdo, [$r1['id'], $r2['id']], 0, true, $mailer));
+        $this->assertCount(1, $sent);
+        $this->assertStringContainsString(volunteer_report_number_label($r1['number']), $sent[0][1]);
+        $this->assertStringContainsString(volunteer_report_number_label($r2['number']), $sent[0][1]);
+    }
+
+    public function test_reimbursed_email_has_reference_and_total(): void
+    {
+        $mail = volunteer_reimbursed_email('Мария Тестова', [['number' => 1, 'total' => 107.53]]);
+        $this->assertStringContainsString('№ 001', $mail['subject']);
+        $this->assertStringContainsString('€107.53', $mail['body']);
+        $this->assertStringContainsString('Възстановяване на разходи по отчет № 001', $mail['body']);
+    }
+
+    public function test_bulk_needs_csrf(): void
+    {
+        $a = $this->report(['10.00']);
+        $res = run_admin_page('admin/volunteer-expenses.php', ['action' => 'reimburse', 'ids' => [(string) $a['report']]], ['csrf' => false]);
+        $this->assertSame(400, $res['status']);
+        $this->assertSame('submitted', self::$pdo->query('SELECT status FROM volunteer_reports WHERE id = ' . $a['report'])->fetchColumn());
+    }
+
+    public function test_receipt_download_serves_stored_photo_to_admin_only(): void
+    {
+        $tmp = tempnam(sys_get_temp_dir(), 'rd');
+        imagejpeg(imagecreatetruecolor(2, 2), $tmp);
+        $path = volunteer_receipt_store(['tmp_name' => $tmp, 'name' => 'b.jpg'], 2026);
+        self::$files[] = $tmp;
+        self::$files[] = dirname(__DIR__, 2) . '/' . $path;
+        $r = $this->report(['1.00']);
+        self::$pdo->prepare('UPDATE volunteer_expenses SET photo_path = ? WHERE id = ?')->execute([$path, $r['rows'][0]]);
+
+        $ok = run_admin_page('admin/volunteer-receipt.php', [], ['method' => 'GET', 'get' => ['id' => (string) $r['rows'][0]]]);
+        $this->assertSame(200, $ok['status']);
+        $this->assertStringStartsWith("\xFF\xD8", $ok['body'], 'JPEG bytes');
+        $this->assertSame(302, run_admin_page('admin/volunteer-receipt.php', [], ['method' => 'GET', 'role' => null, 'get' => ['id' => (string) $r['rows'][0]]])['status']);
+    }
+
+    public function test_receipt_download_blocks_traversal(): void
+    {
+        $r = $this->report(['1.00']);
+        self::$pdo->prepare('UPDATE volunteer_expenses SET photo_path = ? WHERE id = ?')->execute(['documents/volunteer_receipts/../../db.config.php', $r['rows'][0]]);
+        $res = run_admin_page('admin/volunteer-receipt.php', [], ['method' => 'GET', 'get' => ['id' => (string) $r['rows'][0]]]);
+        $this->assertSame(404, $res['status']);
+        $this->assertStringNotContainsString('DB_PASS', $res['body']);
+    }
+}

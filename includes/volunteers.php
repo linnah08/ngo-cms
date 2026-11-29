@@ -274,3 +274,53 @@ function volunteer_guide_email(string $volunteer_name, string $case_name, string
             . '<p>Не го препращай на други хора — с него се изпращат отчети от твое име.</p>',
     ];
 }
+
+/**
+ * Mark reports as reimbursed. Reports already reimbursed are skipped. With
+ * $notify, each volunteer gets one email listing their reports and the total.
+ * $mailer(to, subject, body_html): bool — tests pass a fake; default send_mail.
+ * Returns how many reports changed.
+ */
+function volunteer_reports_mark_reimbursed(PDO $pdo, array $report_ids, int $admin_id, bool $notify = true, ?callable $mailer = null): int
+{
+    $ids = array_values(array_unique(array_filter(array_map('intval', $report_ids), fn($i) => $i > 0)));
+    if (!$ids) return 0;
+    $in = implode(',', array_fill(0, count($ids), '?'));
+    $st = $pdo->prepare("SELECT r.id, r.number, r.volunteer_id, v.name, v.email,
+                                (SELECT COALESCE(SUM(e.amount), 0) FROM volunteer_expenses e WHERE e.report_id = r.id) AS total
+                           FROM volunteer_reports r JOIN volunteers v ON v.id = r.volunteer_id
+                          WHERE r.id IN ($in) AND r.status = 'submitted' ORDER BY r.number");
+    $st->execute($ids);
+    $rows = $st->fetchAll(PDO::FETCH_ASSOC);
+    if (!$rows) return 0;
+
+    $upd = $pdo->prepare("UPDATE volunteer_reports SET status = 'reimbursed', reimbursed_at = NOW(), reimbursed_by = ?
+                           WHERE id = ? AND status = 'submitted'");
+    $by_vol = [];
+    $changed = 0;
+    foreach ($rows as $r) {
+        $upd->execute([$admin_id ?: null, $r['id']]);
+        if ($upd->rowCount() < 1) continue;
+        $changed++;
+        $by_vol[(int) $r['volunteer_id']]['name']  = (string) $r['name'];
+        $by_vol[(int) $r['volunteer_id']]['email'] = (string) $r['email'];
+        $by_vol[(int) $r['volunteer_id']]['reports'][] = ['number' => (int) $r['number'], 'total' => (float) $r['total']];
+    }
+
+    if ($notify) {
+        $mailer ??= static function (string $to, string $subject, string $body): bool {
+            require_once __DIR__ . '/mailer.php';
+            return send_mail($to, $subject, email_wrap($body));
+        };
+        foreach ($by_vol as $v) {
+            if (!filter_var($v['email'], FILTER_VALIDATE_EMAIL)) continue;
+            $mail = volunteer_reimbursed_email($v['name'], $v['reports']);
+            try {
+                $mailer($v['email'], $mail['subject'], $mail['body']);
+            } catch (Throwable $e) {
+                error_log('volunteer reimbursed mail: ' . $e->getMessage());
+            }
+        }
+    }
+    return $changed;
+}
