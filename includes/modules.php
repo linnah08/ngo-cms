@@ -255,6 +255,21 @@ function modules_registry(?array $replace = null): array
             'admin_pages'  => ['distribution.php'],
             'public_paths' => [],
         ],
+        'volunteers' => [
+            'label'       => 'Доброволци',
+            'description' => 'Доброволците снимат касовите бележки от телефона си през личен линк, сайтът сам разчита сумите, а вие виждате всеки отчет с входящ номер и отбелязвате кога сте възстановили парите.',
+            'off_warning' => 'Изключвате доброволците. Личните линкове на доброволците спират да работят и страниците „Доброволци“ и „Разходи на доброволци“ изчезват от администрацията. Отчетите и снимките остават запазени и се връщат, щом го включите отново.',
+            'needs'        => [],
+            // New in this release: a site that updates doesn't get it switched on.
+            'unset_default' => false,
+            'admin_pages'  => ['volunteers.php', 'volunteer-expenses.php'],
+            'public_paths' => ['/dobrovolci/', '/en/volunteers/'],
+            'pending'      => static function (PDO $pdo): ?string {
+                $n = (int) $pdo->query("SELECT COUNT(*) FROM volunteer_reports WHERE status = 'submitted'")->fetchColumn();
+                if ($n < 1) return null;
+                return $n === 1 ? '1 отчет чака възстановяване.' : $n . ' отчета чакат възстановяване.';
+            },
+        ],
     ];
     return $registry;
 }
