@@ -42,6 +42,9 @@ final class LoginHttpTest extends TestCase
         $pdo  = get_pdo();
         // A run that was killed before tearDown leaves its users behind; clear them first.
         $pdo->prepare('DELETE FROM admin_users WHERE email = ?')->execute([self::$email]);
+        // Other HTTP tests log in too, from the same 127.0.0.1: start this class
+        // with a fresh allowance, as they do, or it hits "too many attempts" by order.
+        $pdo->exec("DELETE FROM rate_limits WHERE action = 'admin_login' AND ip = '127.0.0.1'");
         $hash = password_hash(self::$password, PASSWORD_BCRYPT);
         $pdo->prepare(
             'INSERT INTO admin_users (name, email, password_hash, role) VALUES (?, ?, ?, ?)'
