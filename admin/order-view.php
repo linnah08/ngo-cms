@@ -12,6 +12,7 @@ require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/order_view.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/images.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/payment/unpaid_orders.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/payment/order_refund.php';
+require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/payment/order_partial_refund.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/order_email_composer.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/couriers/order_shipment.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/donation_cert_delete.php';
@@ -79,7 +80,8 @@ $type_labels    = ['office'=>'До офис','address'=>'До адрес','locke
 $doc_stmt = $pdo->prepare('SELECT * FROM documents WHERE order_id = ? ORDER BY generated_at ASC');
 $doc_stmt->execute([$id]);
 $existing_docs = $doc_stmt->fetchAll();
-$docs_by_type  = array_column($existing_docs, null, 'type');
+// The order's own documents; a partial refund's credit note is listed with its refund
+$docs_by_type  = array_column(array_filter($existing_docs, fn($d) => (int)($d['refund_id'] ?? 0) === 0), null, 'type');
 
 // Determine which document types are applicable
 $has_physical   = $order['type'] === 'physical';
@@ -90,6 +92,7 @@ $is_b2b         = !empty($invoice_data['needs_invoice']);
 $success = '';
 $errors  = [];
 $recipient_form = null;   // „Редактирай получателя“: what the admin typed, kept when it has errors
+$refund_form    = null;   // „Частично връщане“: what the admin typed, kept when it has errors
 
 // Messages forwarded back via GET from generate-document.php
 if (!empty($_GET['doc_success'])) {
@@ -102,6 +105,12 @@ if (!empty($_GET['doc_error'])) {
 start_session();
 $stock_warning = $_SESSION['stock_warning'][$id] ?? [];
 unset($_SESSION['stock_warning'][$id]);
+
+if (!empty($_GET['refund_ok'])) {
+    $success = (string)($_SESSION['refund_result'][$id]['message'] ?? 'Сумата е върната.');
+    foreach ($_SESSION['refund_result'][$id]['warnings'] ?? [] as $w) $errors[] = $w;
+    unset($_SESSION['refund_result'][$id]);
+}
 
 if (!empty($_GET['email_sent'])) {
     $success = 'Имейлът е изпратен до ' . $order['customer_email'] . '. Виждате го в „Комуникация с клиента“.';
@@ -478,6 +487,30 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $email_draft = ['preset' => $_post_str('email_preset'), 'subject' => $_post_str('email_subject'), 'body' => $_post_str('email_body')];
     }
 
+    // ── Частично връщане: give part of a paid order back without cancelling it
+    if ($action === 'partial_refund') {
+        $by     = admin_user();
+        $result = order_partial_refund(
+            $pdo, $order,
+            (string)($_POST['refund_amount'] ?? ''),
+            (string)($_POST['refund_reason'] ?? ''),
+            (string)($_POST['refund_note'] ?? ''),
+            trim((string)($by['name'] ?? $by['email'] ?? ''))
+        );
+        if ($result['ok']) {
+            // Redirect so a page refresh can't send the refund twice
+            $_SESSION['refund_result'][$id] = ['message' => $result['message'], 'warnings' => $result['warnings']];
+            header('Location: /admin/order-view.php?id=' . (int)$id . '&refund_ok=1#refunds');
+            exit;
+        }
+        $errors[] = $result['message'];
+        $refund_form = [
+            'amount' => (string)($_POST['refund_amount'] ?? ''),
+            'reason' => (string)($_POST['refund_reason'] ?? ''),
+            'note'   => (string)($_POST['refund_note'] ?? ''),
+        ];
+    }
+
     // ── Cancelled, but the money hasn't gone back ──────────────────────────────
     if ($action === 'return_payment') {
         if (!order_card_payment_owed($order)) {
@@ -717,6 +750,11 @@ require $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/admin-header.php';
     </div>
 
     <!-- Payment -->
+    <?php
+      $order_refunds = order_refunds_list($pdo, (int)$id);
+      $refunded_eur  = order_refunded_eur($pdo, (int)$id);
+      $refundable    = order_refundable_eur($order, $refunded_eur);
+    ?>
     <?php if (!$is_ticket): ?>
     <div style="background:var(--white);border:1px solid var(--border);border-radius:var(--radius-lg);padding:1.25rem;margin-bottom:1.5rem;">
       <strong style="display:block;margin-bottom:.75rem;font-size:.75rem;text-transform:uppercase;letter-spacing:.08em;color:var(--text-muted);">Плащане</strong>
@@ -736,6 +774,11 @@ require $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/admin-header.php';
             Чака плащане
           <?php endif; ?>
         </span>
+
+        <?php if ($refunded_eur > 0): ?>
+        <span style="color:var(--text-muted);">Върнати:</span>
+        <span><?= h(format_eur($refunded_eur)) ?> <small style="color:var(--text-muted);">(<a href="#refunds">виж връщанията</a>)</small></span>
+        <?php endif; ?>
 
         <?php if (in_array($order['payment_method'], ['card', 'iris'], true)): ?>
         <span style="color:var(--text-muted);">Стигна до банката:</span>
@@ -759,12 +802,119 @@ require $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/admin-header.php';
       <div style="margin-top:1rem;padding:.85rem 1rem;border:1px solid #f0c36d;background:#fff8e6;border-radius:8px;font-size:.88rem;line-height:1.5;">
         <p style="margin:0 0 .65rem;">⚠ Поръчката е отменена, но плащането все още е отбелязано като платено. Бутонът проверява в DSK: ако сумата вече е при клиента, само отбелязва поръчката като „Върнато“; ако не е — връща я.</p>
         <form method="POST" style="margin:0;"
-              data-confirm="Да се провери в DSK и, ако е нужно, да се върнат <?= h(number_format((float)$order['total_eur'], 2, ',', '.')) ?> EUR на картата на клиента? Клиентът ще получи имейл за отмяната."
+              data-confirm="Да се провери в DSK и, ако е нужно, да се върнат <?= h(number_format(max(0, (float)$order['total_eur'] - $refunded_eur), 2, ',', '.')) ?> EUR на картата на клиента? Клиентът ще получи имейл за отмяната."
               data-confirm-ok="Върни сумата">
           <?= csrf_field() ?>
           <input type="hidden" name="action" value="return_payment">
           <button type="submit" class="btn btn--primary" style="min-height:44px;">Върни сумата на клиента</button>
         </form>
+      </div>
+      <?php endif; ?>
+
+      <?php if ($order_refunds || $refundable > 0): ?>
+      <div id="refunds" style="margin-top:1.25rem;padding-top:1rem;border-top:1px solid var(--border);">
+        <h3 style="margin:0 0 .5rem;font-size:.95rem;">Частично връщане</h3>
+
+        <?php if ($order_refunds): ?>
+        <table style="width:100%;font-size:.85rem;border-collapse:collapse;margin-bottom:1rem;">
+          <caption style="text-align:left;font-size:.8rem;color:var(--text-muted);padding-bottom:.35rem;">Върнати суми по тази поръчка</caption>
+          <thead>
+            <tr style="text-align:left;color:var(--text-muted);">
+              <th scope="col" style="padding:.3rem .4rem;font-weight:600;">Дата</th>
+              <th scope="col" style="padding:.3rem .4rem;font-weight:600;text-align:right;">Сума</th>
+              <th scope="col" style="padding:.3rem .4rem;font-weight:600;">Причина</th>
+              <th scope="col" style="padding:.3rem .4rem;font-weight:600;">Кредитно известие</th>
+            </tr>
+          </thead>
+          <tbody>
+          <?php foreach ($order_refunds as $rf): ?>
+            <tr style="border-top:1px solid var(--border);">
+              <td style="padding:.4rem;"><?= h(substr((string)$rf['created_at'], 0, 16)) ?></td>
+              <td style="padding:.4rem;text-align:right;white-space:nowrap;"><?= h(format_eur((float)$rf['amount_eur'])) ?></td>
+              <td style="padding:.4rem;">
+                <?= h(ORDER_REFUND_REASONS[$rf['reason']][0] ?? $rf['reason']) ?><?= $rf['note'] ? ' — ' . h($rf['note']) : '' ?>
+                <br><small style="color:var(--text-muted);"><?= $rf['method'] === 'card' ? 'по картата чрез DSK' : 'отбелязано ръчно' ?><?= $rf['created_by'] ? ' · ' . h($rf['created_by']) : '' ?></small>
+              </td>
+              <td style="padding:.4rem;">
+                <?php if ($rf['doc_id']): ?>
+                  <a href="/admin/download-document.php?id=<?= (int)$rf['doc_id'] ?>" target="_blank" rel="noopener">№<?= h($rf['doc_number']) ?> <span aria-hidden="true">↗</span><span class="sr-only"> (отваря се в нов прозорец)</span></a>
+                <?php elseif (isset($docs_by_type['invoice'])): ?>
+                  <form method="POST" action="/admin/generate-document.php" style="margin:0;">
+                    <?= csrf_field() ?>
+                    <input type="hidden" name="order_id" value="<?= (int)$id ?>">
+                    <input type="hidden" name="doc_type" value="credit_note">
+                    <input type="hidden" name="refund_id" value="<?= (int)$rf['id'] ?>">
+                    <button type="submit" class="btn btn--outline" style="font-size:.8rem;min-height:44px;">Издай кредитно известие</button>
+                  </form>
+                <?php else: ?>
+                  <span style="color:var(--text-muted);">Няма фактура</span>
+                <?php endif; ?>
+              </td>
+            </tr>
+          <?php endforeach; ?>
+          </tbody>
+        </table>
+        <?php endif; ?>
+
+        <?php if ($refundable > 0): ?>
+          <?php
+            $rf_card   = order_refund_by_card($order);
+            $rf_values = $refund_form ?? ['amount' => '', 'reason' => '', 'note' => ''];
+          ?>
+          <p style="margin:0 0 .75rem;font-size:.85rem;line-height:1.5;color:var(--text-muted);">
+            <?php if ($rf_card): ?>
+              Връща част от сумата по картата на клиента чрез DSK, без да отменя поръчката. Може да върнете до <strong style="color:var(--text);"><?= h(format_eur($refundable)) ?></strong>.
+            <?php else: ?>
+              Клиентът не е платил с карта, затова сайтът не може да върне парите сам. Първо преведете сумата от банката, после я отбележете тук. Може да отбележите до <strong style="color:var(--text);"><?= h(format_eur($refundable)) ?></strong>.
+            <?php endif; ?>
+            Ако поръчката има фактура, се издава кредитно известие за сумата. Клиентът получава имейл.
+          </p>
+          <form method="POST" id="partialRefundForm" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:.75rem;align-items:end;"
+                data-confirm="" data-confirm-ok="<?= $rf_card ? 'Върни сумата' : 'Отбележи' ?>">
+            <?= csrf_field() ?>
+            <input type="hidden" name="action" value="partial_refund">
+            <div>
+              <label for="refundAmount" style="display:block;font-size:.8rem;font-weight:600;margin-bottom:.3rem;">Сума (€)</label>
+              <input type="text" id="refundAmount" name="refund_amount" inputmode="decimal" autocomplete="off" required
+                     value="<?= h($rf_values['amount']) ?>" aria-describedby="refundAmountHint"
+                     style="width:100%;box-sizing:border-box;padding:.5rem .65rem;border:1px solid #767676;border-radius:6px;font-size:.9rem;font-family:inherit;min-height:44px;">
+              <small id="refundAmountHint" style="display:block;font-size:.75rem;color:var(--text-muted);margin-top:.2rem;">До <?= h(number_format($refundable, 2, '.', '')) ?></small>
+            </div>
+            <div>
+              <label for="refundReason" style="display:block;font-size:.8rem;font-weight:600;margin-bottom:.3rem;">Причина</label>
+              <select id="refundReason" name="refund_reason" required
+                      style="width:100%;box-sizing:border-box;padding:.5rem .65rem;border:1px solid #767676;border-radius:6px;font-size:.9rem;font-family:inherit;min-height:44px;">
+                <?php foreach (ORDER_REFUND_REASONS as $rk => $rl): ?>
+                  <option value="<?= h($rk) ?>" <?= $rf_values['reason'] === $rk ? 'selected' : '' ?>><?= h($rl[0]) ?></option>
+                <?php endforeach; ?>
+              </select>
+            </div>
+            <div style="grid-column:span 2;min-width:0;">
+              <label for="refundNote" style="display:block;font-size:.8rem;font-weight:600;margin-bottom:.3rem;">Пояснение <span style="font-weight:400;color:var(--text-muted);">(по избор)</span></label>
+              <input type="text" id="refundNote" name="refund_note" maxlength="255" value="<?= h($rf_values['note']) ?>" aria-describedby="refundNoteHint"
+                     style="width:100%;box-sizing:border-box;padding:.5rem .65rem;border:1px solid #767676;border-radius:6px;font-size:.9rem;font-family:inherit;min-height:44px;">
+              <small id="refundNoteHint" style="display:block;font-size:.75rem;color:var(--text-muted);margin-top:.2rem;">Например „надплатена доставка“. Появява се в кредитното известие.</small>
+            </div>
+            <div>
+              <button type="submit" class="btn btn--primary" style="min-height:44px;width:100%;"><?= $rf_card ? 'Върни сумата' : 'Отбележи като върната' ?></button>
+            </div>
+          </form>
+          <script>
+          (function () {
+            var form = document.getElementById('partialRefundForm');
+            var amount = document.getElementById('refundAmount');
+            var card = <?= $rf_card ? 'true' : 'false' ?>;
+            function sync() {
+              var v = (amount.value || '').trim().replace(',', '.');
+              form.setAttribute('data-confirm', card
+                ? 'Да се върнат ' + v + ' € по картата на клиента? Това не може да бъде отменено.'
+                : 'Да се отбележат ' + v + ' € като върнати на клиента? Направете го само след като сте превели сумата.');
+            }
+            amount.addEventListener('input', sync);
+            sync();
+          })();
+          </script>
+        <?php endif; ?>
       </div>
       <?php endif; ?>
     </div>

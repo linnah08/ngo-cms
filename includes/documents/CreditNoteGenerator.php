@@ -38,6 +38,25 @@ class CreditNoteGenerator extends DocumentGenerator {
         // Items rows
         $rows_html = '';
         $i = 0;
+
+        // A partial refund's credit note: one line for exactly the refunded amount
+        $refund = $document['refund'] ?? null;
+        if (is_array($refund)) {
+            $credit_total  = round((float) $refund['amount_eur'], 2);
+            $product_items = [];
+            $shipping      = 0.0;
+            $line = self::h(self::refundLine((string) ($refund['reason'] ?? ''), (string) ($refund['note'] ?? '')));
+            $rows_html .= "
+            <tr>
+                <td>{$line}</td>
+                <td style=\"text-align:center;\">бр.</td>
+                <td style=\"text-align:center;\">1</td>
+                <td class=\"right\">" . self::fmtEur($credit_total) . "</td>
+                <td class=\"right\">" . self::fmtEur($credit_total) . "</td>
+            </tr>";
+            $i++;
+        }
+
         foreach ($product_items as $item) {
             $class = (++$i % 2 === 0) ? ' class="even"' : '';
             $name  = self::h($item['name_bg'] ?? $item['name'] ?? '');
@@ -63,6 +82,26 @@ class CreditNoteGenerator extends DocumentGenerator {
                 <td class=\"right\">" . self::fmtEur($shipping) . "</td>
                 <td class=\"right\">" . self::fmtEur($shipping) . "</td>
             </tr>";
+        }
+
+        // Cancelling after partial refunds: what their credit notes already credited
+        if (!is_array($refund)) {
+            foreach ($document['already_credited'] ?? [] as $prev) {
+                $amt = round((float) $prev['amount_eur'], 2);
+                if ($amt <= 0) continue;
+                $credit_total -= $amt;
+                $class = (++$i % 2 === 0) ? ' class="even"' : '';
+                $label = self::h('Вече кредитирано с кредитно известие №' . $prev['formatted_number']);
+                $rows_html .= "
+            <tr{$class}>
+                <td>{$label}</td>
+                <td style=\"text-align:center;\">бр.</td>
+                <td style=\"text-align:center;\">1</td>
+                <td class=\"right\">" . self::fmtEur(-$amt) . "</td>
+                <td class=\"right\">" . self::fmtEur(-$amt) . "</td>
+            </tr>";
+            }
+            $credit_total = round(max(0.0, $credit_total), 2);
         }
 
         $amount_words = self::amountInWordsEur($credit_total);
@@ -190,5 +229,13 @@ class CreditNoteGenerator extends DocumentGenerator {
         if ($value === '') return '';
         $mu = self::COLORS['muted'];
         return "<div style=\"font-size:8pt;margin-top:3px;\"><span style=\"color:{$mu};\">{$label}:</span> {$value}</div>";
+    }
+
+    /** The line on a partial refund's credit note, e.g. "Корекция — доставка (надплатена)". */
+    public static function refundLine(string $reason, string $note): string
+    {
+        $what = ['shipping' => 'доставка', 'item' => 'артикул', 'other' => 'друго'][$reason] ?? 'друго';
+        $note = trim($note);
+        return 'Корекция — ' . $what . ($note !== '' ? ' (' . $note . ')' : '');
     }
 }

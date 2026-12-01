@@ -641,6 +641,7 @@ function order_email_kind_label(?string $key): string
         'payment-failed'                    => 'Плащането не е минало',
         'admin-payment-recovery'            => 'Плащането не е минало',
         'credit-note-customer'              => 'Кредитно известие',
+        'order-refund-customer'             => 'Върната сума',
         'campaign-ticket'                   => 'Билет',
         'campaign-confirmation'             => 'Потвърждение на подкрепа',
         'pledge-reversed-customer'          => 'Подкрепата е върната',

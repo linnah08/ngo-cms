@@ -70,123 +70,37 @@ if ($doc_type === 'donation_cert' && !$has_donation) {
     exit;
 }
 
-// Check for an existing document record (used during upsert below)
-$existing_stmt = $pdo->prepare('SELECT * FROM documents WHERE order_id = ? AND type = ?');
-$existing_stmt->execute([$order_id, $doc_type]);
-$existing = $existing_stmt->fetch();
-
-// credit_note shares the invoice sequence (Bulgarian accounting rules)
-$sequence_type = ($doc_type === 'credit_note') ? 'invoice' : $doc_type;
-
-$pad = ($doc_type === 'donation_cert') ? 5 : 10;
-
-if ($existing && (int) $existing['number'] > 0) {
-    // Regenerating an issued document (e.g. after correcting the recipient):
-    // keep its number — a new one would leave a gap in the legal sequence.
-    $doc_number    = (int) $existing['number'];
-    $doc_formatted = (string) ($existing['formatted_number'] ?: str_pad((string) $doc_number, $pad, '0', STR_PAD_LEFT));
-} else {
-    // Atomically assign the next number from the counter
-    try {
-        $doc_number = document_sequence_next($pdo, $sequence_type);
-    } catch (Throwable $e) {
-        _om_log('ERROR', 'generate-document: sequence error: ' . $e->getMessage());
-        $msg = $e instanceof RuntimeException ? $e->getMessage() : 'Грешка при генериране на номер на документ.';
-        header('Location: /admin/order-view.php?id=' . $order_id . '&doc_error=' . urlencode($msg));
+// Partial refund credit note: the refund it is for (from the refund list on the order page)
+$refund_id = $doc_type === 'credit_note' ? max(0, (int) ($_POST['refund_id'] ?? 0)) : 0;
+$extra     = [];
+require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/documents/issue_document.php';
+if ($refund_id > 0) {
+    $rs = $pdo->prepare('SELECT * FROM order_refunds WHERE id = ? AND order_id = ?');
+    $rs->execute([$refund_id, $order_id]);
+    $refund = $rs->fetch();
+    if (!$refund) {
+        header('Location: /admin/order-view.php?id=' . $order_id . '&doc_error=' . urlencode('Връщането не е намерено.'));
         exit;
     }
-    $doc_formatted = str_pad((string) $doc_number, $pad, '0', STR_PAD_LEFT);
-}
-
-// Determine output directory and file path
-$type_dirs = [
-    'invoice'       => 'invoices',
-    'receipt'       => 'receipts',
-    'donation_cert' => 'donation_certs',
-    'credit_note'   => 'credit_notes',
-];
-$year     = date('Y', strtotime($order['created_at']));
-$dir      = $_SERVER['DOCUMENT_ROOT'] . '/documents/' . $type_dirs[$doc_type] . '/' . $year;
-$filename = $doc_formatted . '_' . preg_replace('/[^a-z0-9_-]/i', '', $order['order_number']) . '.pdf';
-$filepath = $dir . '/' . $filename;
-$rel_path = 'documents/' . $type_dirs[$doc_type] . '/' . $year . '/' . $filename;
-
-// nosemgrep: tainted-filename — doc_type whitelisted; year from date(); number is a padded sequence; order_number cleaned to [a-z0-9_-]
-if (!is_dir($dir) && !mkdir($dir, 0755, true)) {
-    // nosemgrep: tainted-sql-string — log line, not SQL
-    _om_log('ERROR', "generate-document: cannot create directory {$dir}");
-    header('Location: /admin/order-view.php?id=' . $order_id . '&doc_error=' . urlencode('Грешка: не може да се създаде директория за документи. Проверете правата на файловата система.'));
-    exit;
-}
-
-// Load generator
-require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/documents/DocumentGenerator.php';
-$generators = [
-    'invoice'       => 'InvoiceGenerator',
-    'receipt'       => 'ReceiptGenerator',
-    'donation_cert' => 'DonationCertGenerator',
-    'credit_note'   => 'CreditNoteGenerator',
-];
-$gen_file = $_SERVER['DOCUMENT_ROOT'] . '/includes/documents/' . $generators[$doc_type] . '.php';
-require_once $gen_file;
-$gen_class = $generators[$doc_type];
-
-$document = [
-    'number'           => $doc_number,
-    'formatted_number' => $doc_formatted,
-    'type'             => $doc_type,
-];
-
-// For credit notes, look up the original invoice to reference its number and date
-if ($doc_type === 'credit_note') {
-    $src_stmt = $pdo->prepare('SELECT * FROM documents WHERE order_id = ? AND type = ?');
-    $src_stmt->execute([$order_id, 'invoice']);
-    $source_doc = $src_stmt->fetch();
-    if (!$source_doc) {
-        header('Location: /admin/order-view.php?id=' . $order_id . '&doc_error=' . urlencode('Не е намерена фактура за това кредитно известие.'));
-        exit;
-    }
-    $document['source_formatted_number'] = $source_doc['formatted_number'];
-    $document['source_date']             = substr($source_doc['generated_at'], 0, 10);
+    $extra['refund'] = $refund;
+} elseif ($doc_type === 'credit_note') {
+    // The full credit note on cancellation: what earlier partial credit notes already credited
+    $extra['already_credited'] = document_partial_credits($pdo, $order_id);
 }
 
 try {
-    // nosemgrep: tainted-object-instantiation — class from the fixed $generators map, doc_type whitelisted
-    $generator = new $gen_class();
-    $pdf_bytes = $generator->generate($order, $items, $document);
-} catch (Throwable $e) {
-    _om_log('ERROR', 'generate-document: PDF generation failed: ' . $e->getMessage() . "\n" . $e->getTraceAsString());
-    header('Location: /admin/order-view.php?id=' . $order_id . '&doc_error=' . urlencode('Грешка при генериране на PDF. Вижте server log за детайли.'));
+    $issued = document_issue($pdo, $order, $items, $doc_type, $refund_id, $extra);
+} catch (DocumentIssueError $e) {
+    header('Location: /admin/order-view.php?id=' . $order_id . '&doc_error=' . urlencode($e->getMessage()));
     exit;
 }
+$doc_formatted = $issued['formatted_number'];
+$filepath      = $issued['filepath'];
+$filename      = $issued['filename'];
 
-// nosemgrep: tainted-filename — doc_type whitelisted; year from date(); number is a padded sequence; order_number cleaned to [a-z0-9_-]
-$written = file_put_contents($filepath, $pdf_bytes);
-if ($written === false || $written === 0) {
-    _om_log('ERROR', "generate-document: file_put_contents failed for {$filepath}");
-    header('Location: /admin/order-view.php?id=' . $order_id . '&doc_error=' . urlencode('Грешка: PDF е генериран, но не може да бъде записан на диска. Проверете правата на файловата система.'));
-    exit;
-}
-
-// Upsert the documents record
-try {
-    if ($existing) {
-        $pdo->prepare('UPDATE documents SET number = ?, formatted_number = ?, file_path = ?, generated_at = NOW(), signed_at = NULL, signed_by = NULL, emailed_at = NULL WHERE id = ?')
-            ->execute([$doc_number, $doc_formatted, $rel_path, $existing['id']]);
-    } else {
-        $pdo->prepare('
-            INSERT INTO documents (order_id, type, number, formatted_number, file_path)
-            VALUES (?, ?, ?, ?, ?)
-        ')->execute([$order_id, $doc_type, $doc_number, $doc_formatted, $rel_path]);
-    }
-} catch (Throwable $e) {
-    _om_log('ERROR', 'generate-document: DB upsert failed after PDF written: ' . $e->getMessage());
-    header('Location: /admin/order-view.php?id=' . $order_id . '&doc_error=' . urlencode('PDF е записан, но грешка при обновяване на базата данни: ' . $e->getMessage()));
-    exit;
-}
-
-// Email the customer when a credit note is issued
-if ($doc_type === 'credit_note') {
+// Email the customer when a credit note is issued (a partial refund's note was
+// already sent with the refund email; regenerating it doesn't email again)
+if ($doc_type === 'credit_note' && $refund_id === 0) {
     require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/email-templates.php';
     $lang = $order['lang'] ?? 'bg';
     $tpl  = email_tpl_get('credit-note-customer', $lang, email_tpl_order_vars($order) + [

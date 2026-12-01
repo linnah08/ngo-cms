@@ -211,7 +211,7 @@ function get_monthly_document_attachments(int $year, int $month, string $site_ro
     $stmt = $pdo->prepare(
         "SELECT type, file_path
            FROM documents
-          WHERE type IN ('donation_cert', 'invoice')
+          WHERE type IN ('donation_cert', 'invoice', 'credit_note')
             AND (type != 'donation_cert' OR signed_at IS NOT NULL)
             AND generated_at >= ?
             AND generated_at <= ?
