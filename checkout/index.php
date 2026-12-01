@@ -257,16 +257,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     ];
                     [$cf, $cc] = $class_map[$courier];
                     require_once $_SERVER['DOCUMENT_ROOT'] . '/' . $cf;
-                    $totalWeight = 1.0; $packCount = 1;
-                    if ($cart) {
-                        $packCount = max(1, count($cart));
-                        $w = 0.0;
-                        foreach ($cart as $item) {
-                            $w += 0.5 * max(1, (int)($item['quantity'] ?? 1));
-                        }
-                        if ($w > 0) $totalWeight = $w;
-                    }
-                    $parcel = ['weight' => $totalWeight, 'pack_count' => $packCount];
+                    require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/couriers/parcel_weight.php';
+                    $parcel = parcel_for_items($pdo, $cart ?: []);
                     if ($office_code !== '') $parcel['office_id'] = $office_code;
                     $calcCity = ($delivery_type === 'address') ? $city : $office_city;
                     $_SESSION['_debug_shipping'] = [

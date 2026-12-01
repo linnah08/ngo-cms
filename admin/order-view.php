@@ -28,6 +28,9 @@ $order = $stmt->fetch();
 if (!$order) { header('Location: /admin/orders.php'); exit; }
 
 $items          = json_decode($order['items'], true) ?? [];
+// Prefill for the Speedy label: the order's weight from each product's weight (or the default)
+require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/couriers/parcel_weight.php';
+$label_weight_kg = parcel_for_items($pdo, $items)['weight'];
 
 // Pre-load product variants for print items so we can compute cm measurements
 $_print_variants = [];
@@ -1065,7 +1068,7 @@ require $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/admin-header.php';
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:.5rem;margin-bottom:.65rem;">
             <div>
               <label for="speedy_weight" style="font-size:.8rem;font-weight:600;display:block;margin-bottom:.4rem;">Тегло (кг)</label>
-              <input type="number" id="speedy_weight" name="weight" value="1.0" min="0.1" step="0.1"
+              <input type="number" id="speedy_weight" name="weight" value="<?= h(rtrim(rtrim(number_format($label_weight_kg, 3, '.', ''), '0'), '.')) ?>" min="0.1" step="0.001"
                      style="width:100%;box-sizing:border-box;padding:.45rem .65rem;border:1px solid #d1d5db;border-radius:6px;font-size:.875rem;font-family:inherit;">
             </div>
             <div>

@@ -30,27 +30,17 @@ try {
     [$file, $class] = $class_map[$courier];
     require_once $_SERVER['DOCUMENT_ROOT'] . '/' . $file;
 
-    // Determine total cart weight from session
+    // Cart weight from each product's own weight (or the site default), one parcel
+    require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/couriers/parcel_weight.php';
     start_session();
-    $totalWeight = 1.0;
-    $packCount   = 1;
-    $cart = $_SESSION['cart'] ?? [];
-
-    if ($cart) {
-        $packCount = max(1, count($cart));
-        // No weight_kg column in products yet — use 0.5 kg per item as default
-        $w = 0.0;
-        foreach ($cart as $item) {
-            $w += 0.5 * max(1, (int)($item['quantity'] ?? 1));
-        }
-        if ($w > 0) $totalWeight = $w;
-    }
+    $cart       = $_SESSION['cart'] ?? [];
+    $cartParcel = parcel_for_items(get_pdo(), is_array($cart) ? $cart : []);
 
     // nosemgrep: tainted-object-instantiation — class from the fixed $class_map; courier must be speedy
     $obj = new $class();
     $apiError = null;
     try {
-        $parcel = ['weight' => $totalWeight, 'pack_count' => $packCount];
+        $parcel = $cartParcel;
         if ($office_id !== '') $parcel['office_id'] = $office_id;
         $price = $obj->calculateShipping($parcel, $city, $delivery_type);
         if ($price > 0) {

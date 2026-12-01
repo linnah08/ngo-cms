@@ -4,6 +4,7 @@ require_once $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/db.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/settings.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/translator.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/products.php';
+require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/couriers/parcel_weight.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/distribution.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/shared_stock.php';
 
@@ -22,7 +23,7 @@ $product = [
     'description_bg' => '', 'description_en' => '',
     'price_eur' => '', 'stock' => 0, 'active' => 1, 'featured' => 0, 'image' => '',
     'type' => 'standard', 'variants' => null,
-    'preorder_enabled' => 0, 'preorder_note_bg' => '', 'preorder_note_en' => '',
+    'preorder_enabled' => 0, 'preorder_note_bg' => '', 'preorder_note_en' => '', 'weight_g' => null,
 ];
 if (!$is_new) {
     $row = $pdo->prepare('SELECT * FROM products WHERE id = ?');
@@ -52,6 +53,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $preorder_enabled = isset($_POST['preorder_enabled']) ? 1 : 0;
     $preorder_note_bg = mb_substr(trim($_POST['preorder_note_bg'] ?? ''), 0, 255);
     $preorder_note_en = mb_substr(trim($_POST['preorder_note_en'] ?? ''), 0, 255);
+    // Shipping weight in grams; empty = the site default from Куриери
+    $weight_raw = trim((string)($_POST['weight_g'] ?? ''));
+    $weight_g   = $weight_raw === '' ? null : (int)$weight_raw;
     // Image was uploaded separately via AJAX; filename arrives in a plain field
     $image_name = trim($_POST['image_filename'] ?? '') ?: $product['image'];
 
@@ -96,6 +100,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     // A variant product keeps its stock per variant; its own stock field is only
     // hidden (still posted), and a stale negative value there must not silently
     // block every save (oddminds 8958622).
+    if ($weight_g !== null && ($weight_g < 1 || $weight_g > 100000 || !ctype_digit($weight_raw))) $errors[] = 'Теглото трябва да е цяло число грамове между 1 и 100000, или празно.';
     if ($prod_type !== 'variant' && $stock < 0 && !$preorder_enabled) $errors[] = 'Наличността не може да е отрицателна. (Под нула е възможна само при включена предварителна поръчка.)';
     if ($prod_type === 'print' && empty($sizes)) $errors[] = 'Изберете поне един размер за продукт от тип Печат.';
     if ($prod_type === 'print' && empty($size_guide_image)) $errors[] = 'Добавете таблица с размери за продукт от тип Печат.';
@@ -119,12 +124,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($is_new) {
             // New products go to the end of the shop ordering.
             $next_sort = (int)$pdo->query('SELECT COALESCE(MAX(sort_order), 0) + 1 FROM products')->fetchColumn();
-            $pdo->prepare('INSERT INTO products (slug,name_bg,name_en,description_bg,description_en,price_eur,stock,active,featured,image,`type`,variants,variant_attributes,sort_order,preorder_enabled,preorder_note_bg,preorder_note_en) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
-                ->execute([$slug_val, $name_bg, $name_en, $desc_bg, $desc_en, (float)$price, $stock, $active, $featured, $image_name, $prod_type, $variants_json, $variant_attributes_json, $next_sort, $preorder_enabled, $preorder_note_bg, $preorder_note_en]);
+            $pdo->prepare('INSERT INTO products (slug,name_bg,name_en,description_bg,description_en,price_eur,stock,active,featured,image,`type`,variants,variant_attributes,sort_order,preorder_enabled,preorder_note_bg,preorder_note_en,weight_g) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+                ->execute([$slug_val, $name_bg, $name_en, $desc_bg, $desc_en, (float)$price, $stock, $active, $featured, $image_name, $prod_type, $variants_json, $variant_attributes_json, $next_sort, $preorder_enabled, $preorder_note_bg, $preorder_note_en, $weight_g]);
             $saved_id = (int)$pdo->lastInsertId();
         } else {
-            $pdo->prepare('UPDATE products SET slug=?,name_bg=?,name_en=?,description_bg=?,description_en=?,price_eur=?,stock=?,active=?,featured=?,image=?,`type`=?,variants=?,variant_attributes=?,preorder_enabled=?,preorder_note_bg=?,preorder_note_en=? WHERE id=?')
-                ->execute([$slug_val, $name_bg, $name_en, $desc_bg, $desc_en, (float)$price, $stock, $active, $featured, $image_name, $prod_type, $variants_json, $variant_attributes_json, $preorder_enabled, $preorder_note_bg, $preorder_note_en, $id]);
+            $pdo->prepare('UPDATE products SET slug=?,name_bg=?,name_en=?,description_bg=?,description_en=?,price_eur=?,stock=?,active=?,featured=?,image=?,`type`=?,variants=?,variant_attributes=?,preorder_enabled=?,preorder_note_bg=?,preorder_note_en=?,weight_g=? WHERE id=?')
+                ->execute([$slug_val, $name_bg, $name_en, $desc_bg, $desc_en, (float)$price, $stock, $active, $featured, $image_name, $prod_type, $variants_json, $variant_attributes_json, $preorder_enabled, $preorder_note_bg, $preorder_note_en, $weight_g, $id]);
             $saved_id = $id;
         }
 
@@ -190,6 +195,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         'type' => $prod_type, 'variants' => $variants_json,
         'variant_attributes' => $variant_attributes_json,
         'preorder_enabled' => $preorder_enabled,
+        'weight_g'         => $weight_g,
         'preorder_note_bg' => $preorder_note_bg,
         'preorder_note_en' => $preorder_note_en,
     ]);
@@ -273,7 +279,7 @@ require $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/admin-header.php';
   </p>
   <?php endif; ?>
 
-  <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:1rem;margin-top:1rem;">
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:1rem;margin-top:1rem;">
     <label style="font-size:.875rem;font-weight:600;">Цена (EUR) *
       <input type="number" name="price_eur" value="<?= h((string)$product['price_eur']) ?>"
              min="0.01" step="0.01" required style="padding:.5rem .75rem;border:1px solid #d1d5db;border-radius:6px;font-size:.9rem;font-family:inherit;width:100%;box-sizing:border-box;">
@@ -281,6 +287,13 @@ require $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/admin-header.php';
     <label id="stockField" style="font-size:.875rem;font-weight:600;<?= ($product['type'] ?? '') === 'variant' ? 'display:none;' : '' ?>">Наличност
       <input type="number" name="stock" value="<?= (int)$product['stock'] ?>"
              <?= !empty($product['preorder_enabled']) ? '' : 'min="0"' ?> step="1" style="padding:.5rem .75rem;border:1px solid #d1d5db;border-radius:6px;font-size:.9rem;font-family:inherit;width:100%;box-sizing:border-box;">
+    </label>
+    <label style="font-size:.875rem;font-weight:600;" for="weightG">Тегло на брой (г)
+      <input type="number" id="weightG" name="weight_g" value="<?= isset($product['weight_g']) && $product['weight_g'] !== null ? (int)$product['weight_g'] : '' ?>"
+             min="1" max="100000" step="1" inputmode="numeric" aria-describedby="weightGHint"
+             placeholder="<?= (int)parcel_default_item_grams() ?>"
+             style="padding:.5rem .75rem;border:1px solid #d1d5db;border-radius:6px;font-size:.9rem;font-family:inherit;width:100%;box-sizing:border-box;">
+      <span id="weightGHint" style="display:block;font-weight:400;font-size:.8rem;color:var(--text-muted);margin-top:.25rem;">С опаковката. Празно = <?= (int)parcel_default_item_grams() ?> г (по подразбиране от „Куриери“).</span>
     </label>
     <label class="admin-checkbox" style="align-self:flex-end;padding-bottom:.5rem;">
       <input type="checkbox" name="active" value="1" <?= $product['active'] ? 'checked' : '' ?>>

@@ -5,6 +5,7 @@ require_once $_SERVER['DOCUMENT_ROOT'] . '/config.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/settings.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/db.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/auth.php';
+require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/couriers/parcel_weight.php';
 admin_require_admin();
 module_admin_guard('shop');
 
@@ -25,6 +26,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             setting_set('sender_city',    trim($_POST['sender_city']    ?? ''));
             setting_set('sender_address', trim($_POST['sender_address'] ?? ''));
             $saved = true;
+        }
+
+        // ── Default item weight ───────────────────────────────────────────────
+        if ($section === 'weight') {
+            $g_raw = trim((string)($_POST['shipping_item_grams'] ?? ''));
+            if ($g_raw === '' || !ctype_digit($g_raw) || (int)$g_raw < 1 || (int)$g_raw > 100000) {
+                $errors[] = 'Теглото трябва да е цяло число грамове между 1 и 100000.';
+            } else {
+                setting_set('shipping_item_grams', (string)(int)$g_raw);
+                $saved = true;
+            }
         }
 
         // ── Speedy ────────────────────────────────────────────────────────────
@@ -85,6 +97,23 @@ require_once $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/admin-header.php';
   Оставете поле за парола <strong>празно</strong>, ако не искате да го промените.<br>
   Speedy изчислява цената на доставка чрез API-то си. BoxNow използва фиксирана тарифа по тегло.
 </p>
+
+<!-- ── Default item weight ──────────────────────────────────────────────────── -->
+<section class="admin-card" style="margin-bottom:2rem;">
+  <h2 class="admin-card__title">Тегло на продуктите</h2>
+  <form method="post">
+    <?= csrf_field() ?>
+    <input type="hidden" name="section" value="weight">
+    <label for="shippingItemGrams" style="font-weight:600;">Тегло на брой по подразбиране (г)</label>
+    <input type="number" id="shippingItemGrams" name="shipping_item_grams" required min="1" max="100000" step="1" inputmode="numeric"
+           value="<?= (int)parcel_default_item_grams() ?>" aria-describedby="shippingItemGramsHint"
+           style="display:block;max-width:12rem;margin-top:.35rem;">
+    <p id="shippingItemGramsHint" style="font-size:.85rem;color:var(--text-muted);margin:.4rem 0 0;">
+      С опаковката. Важи за всеки продукт без собствено тегло. Цената на Speedy се смята по общото тегло на поръчката, изпратена като един пакет.
+    </p>
+    <button type="submit" class="btn btn--primary" style="margin-top:1rem;">Запази</button>
+  </form>
+</section>
 
 <!-- ── Sender info ──────────────────────────────────────────────────────────── -->
 <section class="admin-card" style="margin-bottom:2rem;">
