@@ -23,6 +23,7 @@ final class EmailTemplatePlaceholdersTest extends TestCase
         'donation-payment-failed-customer' => ['includes/payment/unpaid_orders.php', 'includes/order_email_composer.php'],
         'cart-reminder-customer'           => ['includes/saved_carts.php'],
         'credit-note-customer'             => ['admin/generate-document.php'],
+        'order-refund-customer'            => ['includes/payment/order_partial_refund.php'],
         'error-alert'                      => ['includes/emails/error-alert.php'],
         'error-digest'                     => ['includes/emails/error-digest.php'],
         'ai-fix-success'                   => ['includes/emails/ai-fix-success.php'],

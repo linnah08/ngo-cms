@@ -216,6 +216,56 @@ class DSKBankPayment
         return ['ok' => $done($state), 'state' => $state, 'detail' => implode('; ', $log)];
     }
 
+    /**
+     * Give PART of a settled card payment back, and confirm it with the bank.
+     *
+     * A partial refund leaves the order "deposited" at DSK, so the state can't
+     * tell whether it worked. The bank's own running total can:
+     * paymentAmountInfo.refundedAmount (cents) must rise by exactly the amount.
+     * It is read before and after the refund call, and only that rise counts —
+     * DSK has answered refunds with an error while still doing them.
+     *
+     * @return array{ok: bool, state: ?int, detail: string}
+     */
+    public function refundPart(string $dskOrderId, float $amountEur): array
+    {
+        $cents = (int)round($amountEur * 100);
+        $log   = [];
+        $state = null;
+        $read  = function () use ($dskOrderId, &$state, &$log): ?int {
+            try {
+                $status   = $this->getStatus($dskOrderId);
+                $state    = isset($status['orderStatus']) ? (int)$status['orderStatus'] : null;
+                $refunded = (int)($status['paymentAmountInfo']['refundedAmount'] ?? 0);
+                $log[]    = 'статус ' . self::stateLabel($state) . ', върнати ' . number_format($refunded / 100, 2, '.', '') . ' EUR';
+                return $refunded;
+            } catch (Throwable $e) {
+                $log[] = 'статус: ' . $e->getMessage();
+                return null;
+            }
+        };
+
+        $before = $read();
+        if ($before === null) {
+            return ['ok' => false, 'state' => $state, 'detail' => implode('; ', $log)];
+        }
+        if ($state !== self::STATUS_DEPOSITED) {
+            $log[] = 'частично връщане е възможно само при платено плащане';
+            return ['ok' => false, 'state' => $state, 'detail' => implode('; ', $log)];
+        }
+
+        try {
+            $this->refund($dskOrderId, $amountEur);
+            $log[] = 'refund ' . number_format($amountEur, 2, '.', '') . ': OK';
+        } catch (Throwable $e) {
+            $log[] = 'refund: ' . $e->getMessage();
+        }
+
+        $after = $read();
+        $ok    = $after !== null && $after - $before === $cents;
+        return ['ok' => $ok, 'state' => $state, 'detail' => implode('; ', $log)];
+    }
+
     /** Plain-language name of a DSK orderStatus, for messages to the admin. */
     public static function stateLabel(?int $state): string
     {

@@ -27,7 +27,11 @@ function order_card_payment_owed(array $order): bool
  */
 function order_return_card_payment(PDO $pdo, array $order, ?DSKBankPayment $dsk = null): ?string
 {
-    $returned = ($dsk ?? new DSKBankPayment())->returnPayment($order['dsk_order_id'], (float)$order['total_eur']);
+    // Partial refunds already gave some of it back — return only what's left
+    $st = $pdo->prepare('SELECT COALESCE(SUM(amount_eur), 0) FROM order_refunds WHERE order_id = ?');
+    $st->execute([(int)$order['id']]);
+    $left = max(0.0, round((float)$order['total_eur'] - (float)$st->fetchColumn(), 2));
+    $returned = ($dsk ?? new DSKBankPayment())->returnPayment($order['dsk_order_id'], $left);
     if (!$returned['ok']) {
         payment_error_report('Автоматичното връщане на парите не успя — върнете сумата ръчно в DSK', $order['order_number'],
             new RuntimeException('DSK: ' . $returned['detail']));

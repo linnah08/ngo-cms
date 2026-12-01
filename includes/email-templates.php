@@ -136,6 +136,19 @@ function _email_tpl_defaults(): array {
             'outro_en'   => '<p>If you have already paid, there is nothing more you need to do.</p>',
         ],
 
+        'order-refund-customer' => [
+            'subject_bg' => 'Върнахме ви {{refund_eur}} € по поръчка {{order_number}}',
+            'intro_bg'   => '<h2>Част от сумата е върната</h2>'
+                          . '<p>Здравейте, {{customer_name}},</p>'
+                          . '<p>Върнахме ви <strong>{{refund_eur}} €</strong> по поръчка <strong>{{order_number}}</strong> (причина: {{reason}}). Поръчката ви остава в сила.</p>',
+            'outro_bg'   => '<p>Благодарим ви за търпението.</p>',
+            'subject_en' => 'We have returned {{refund_eur}} € for order {{order_number}}',
+            'intro_en'   => '<h2>Part of your payment is back</h2>'
+                          . '<p>Hello {{customer_name}},</p>'
+                          . '<p>We have returned <strong>{{refund_eur}} €</strong> for order <strong>{{order_number}}</strong> (reason: {{reason}}). Your order is otherwise unchanged.</p>',
+            'outro_en'   => '<p>Thank you for your patience.</p>',
+        ],
+
         'credit-note-customer' => [
             'subject_bg' => 'Кредитен документ към поръчка {{order_number}}',
             'intro_bg'   => '<h2>Кредитен документ</h2>'

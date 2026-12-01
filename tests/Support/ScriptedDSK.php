@@ -13,6 +13,9 @@ final class ScriptedDSK extends DSKBankPayment
     /** @var list<string> endpoints called, in order */
     public array $calls = [];
 
+    /** @var list<array> parameters of each refund/reverse call, in order */
+    public array $sent = [];
+
     /**
      * @param list<int|Throwable> $states   answers to successive status checks
      * @param array<string, array|Throwable> $replies  answer per endpoint (refund.do, reverse.do)
@@ -29,8 +32,10 @@ final class ScriptedDSK extends DSKBankPayment
             $next = array_shift($this->states);
             if ($next === null) throw new LogicException('status checked more often than scripted');
             if ($next instanceof Throwable) throw $next;
+            if (is_array($next)) return ['errorCode' => '0'] + $next;   // a full status reply
             return ['errorCode' => '0', 'orderStatus' => $next];
         }
+        $this->sent[] = $params;
         $reply = $this->replies[$endpoint] ?? ['errorCode' => '0'];
         if ($reply instanceof Throwable) throw $reply;
         return $reply;

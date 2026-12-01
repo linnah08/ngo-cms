@@ -51,6 +51,10 @@ $templates = [
         'label' => 'Неуспешно плащане на дарение',
         'vars'  => ['{{customer_name}}', '{{amount_eur}}'],
     ],
+    'order-refund-customer' => [
+        'label' =>'Частично връщане на сума',
+        'vars'  => ['{{customer_name}}', '{{order_number}}', '{{refund_eur}}', '{{reason}}'],
+    ],
     'credit-note-customer' => [
         'label' =>'Кредитен документ (отменена поръчка)',
         'vars'  => ['{{customer_name}}', '{{order_number}}', '{{doc_number}}'],
