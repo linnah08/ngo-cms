@@ -90,7 +90,25 @@ final class SumUpStockTest extends TestCase
     {
         $id = self::$tx_ids[] = 'phpunit-' . bin2hex(random_bytes(6));
         return ['id' => $id, 'transaction_code' => 'T' . substr($id, -6), 'status' => $status, 'timestamp' => $time,
-                'amount' => 20.0, 'currency' => 'EUR', 'payment_type' => 'POS', 'products' => $products];
+                'amount' => 20.0, 'currency' => 'EUR', 'payment_type' => 'POS', 'type' => 'PAYMENT', 'refunded_amount' => 0,
+                'products' => $products];
+    }
+
+    /**
+     * What SumUp does on a refund (seen on a real one): the sale keeps status
+     * SUCCESSFUL and gets a refunded_amount, and the history gets a separate
+     * REFUND entry with its own id, pointing at the sale by transaction_id.
+     */
+    private function refunded(array $sale): array
+    {
+        return ['refunded_amount' => $sale['amount']] + $sale;
+    }
+
+    private function refundEntry(array $sale, string $time = '2026-10-26T10:02:00.000+00:00'): array
+    {
+        return ['id' => (string) random_int(10000000000, 99999999999), 'transaction_id' => $sale['id'],
+                'transaction_code' => $sale['transaction_code'], 'type' => 'REFUND', 'status' => 'REFUNDED',
+                'timestamp' => $time, 'amount' => $sale['amount'], 'payment_type' => 'POS'];
     }
 
     /** A fake SumUp: history lists $txs (two per page), details by ?id=. Records every path asked for. */
@@ -214,13 +232,49 @@ final class SumUpStockTest extends TestCase
         sumup_sync(self::$pdo, $this->fake([$sale]));
         $this->assertSame(3, $this->stock($mug['id']));
 
-        $sale['status'] = 'REFUNDED';
-        $sum = sumup_sync(self::$pdo, $this->fake([$sale]));
+        $later = [$this->refunded($sale), $this->refundEntry($sale)];
+        $sum = sumup_sync(self::$pdo, $this->fake($later));
         $this->assertSame(1, $sum['refunds']);
         $this->assertSame(5, $this->stock($mug['id']));
 
-        sumup_sync(self::$pdo, $this->fake([$sale]));
+        sumup_sync(self::$pdo, $this->fake($later));
         $this->assertSame(5, $this->stock($mug['id']), 'a refund puts items back only once');
+    }
+
+    public function testARefundEntryAloneIsEnough(): void
+    {
+        $this->requireDb();
+        $mug  = $this->product('PHPUnit Чаша ' . uniqid(), 5);
+        $name = self::$pdo->query('SELECT name_bg FROM products WHERE id = ' . $mug['id'])->fetchColumn();
+        $sale = $this->tx('SUCCESSFUL', [['name' => $name, 'quantity' => 2]]);
+        sumup_sync(self::$pdo, $this->fake([$sale]));
+
+        // The sale itself is older than this check: only its refund entry is in the history.
+        $sum = sumup_sync(self::$pdo, $this->fake([$this->refundEntry($sale)]));
+        $this->assertSame(1, $sum['refunds']);
+        $this->assertSame(0, $sum['new_sales'], 'a refund entry is not a sale of its own');
+        $this->assertSame(5, $this->stock($mug['id']));
+    }
+
+    public function testASaleRefundedBeforeTheCheckNeverWaitsForTheAdmin(): void
+    {
+        $this->requireDb();
+        // Sold and refunded the same afternoon, an item the shop doesn't know: nothing to ask.
+        $sale = $this->tx('SUCCESSFUL', [['name' => 'phpunit няма такова ' . uniqid(), 'quantity' => 1]]);
+        $sum  = sumup_sync(self::$pdo, $this->fake([$this->refunded($sale), $this->refundEntry($sale)]));
+        $this->assertSame(0, $sum['attention']);
+        $this->assertSame(0, $sum['refunds'], 'nothing left the shelf, so nothing goes back');
+        $row = self::$pdo->query('SELECT needs_attention, refunded_at FROM sumup_sales WHERE transaction_id = ' . self::$pdo->quote($sale['id']))->fetch(PDO::FETCH_ASSOC);
+        $this->assertSame(0, (int) $row['needs_attention']);
+        $this->assertNotNull($row['refunded_at']);
+    }
+
+    public function testARefundEntryForAnUnknownSaleIsIgnored(): void
+    {
+        $this->requireDb();
+        $ghost = $this->tx('SUCCESSFUL', []);
+        $sum   = sumup_sync(self::$pdo, $this->fake([$this->refundEntry($ghost)]));
+        $this->assertSame(['new_sales' => 0, 'items_out' => 0, 'refunds' => 0, 'items_back' => 0, 'attention' => 0], $sum);
     }
 
     public function testOldSalesCountButAnAlreadyRefundedSaleLeavesStockAlone(): void
@@ -234,6 +288,16 @@ final class SumUpStockTest extends TestCase
             $this->tx('REFUNDED', [['name' => $name, 'quantity' => 1]]),
         ]));
         $this->assertSame(4, $this->stock($mug['id']), 'a sale from years ago takes stock too; a refunded one does not');
+    }
+
+    public function testAnAlreadyRefundedSaleAsSumUpReallySendsItLeavesStockAlone(): void
+    {
+        $this->requireDb();
+        $mug  = $this->product('PHPUnit Чаша ' . uniqid(), 5);
+        $name = self::$pdo->query('SELECT name_bg FROM products WHERE id = ' . $mug['id'])->fetchColumn();
+        $sale = $this->tx('SUCCESSFUL', [['name' => $name, 'quantity' => 1]]);
+        sumup_sync(self::$pdo, $this->fake([$this->refunded($sale), $this->refundEntry($sale)]));
+        $this->assertSame(5, $this->stock($mug['id']));
     }
 
     public function testTheFirstCheckAsksForTheWholeHistory(): void
@@ -270,6 +334,7 @@ final class SumUpStockTest extends TestCase
         $this->assertStringContainsString('changes_since=2026-10-26T01%3A30%3A00Z', $asked[0], 'an hour of overlap');
         $this->assertStringContainsString('payment_types[]=POS', $asked[0]);
         $this->assertStringContainsString('types[]=PAYMENT', $asked[0]);
+        $this->assertStringContainsString('types[]=REFUND', $asked[0], 'refunds are entries of their own');
     }
 
     // ── What the admin decides ────────────────────────────────────────────────
@@ -306,8 +371,7 @@ final class SumUpStockTest extends TestCase
         sumup_resolve_line(self::$pdo, $id, 0, $mug['id'] . ':0');
         $this->assertSame(4, $this->stock($mug['id']));
 
-        $sale['status'] = 'REFUNDED';
-        sumup_sync(self::$pdo, $this->fake([$sale]));
+        sumup_sync(self::$pdo, $this->fake([$this->refunded($sale), $this->refundEntry($sale)]));
         $this->assertSame(5, $this->stock($mug['id']));
     }
 

@@ -5,7 +5,10 @@
  * The admin pastes a SumUp API key (Админ → SumUp). Every night
  * cron/sumup-stock-cron.php asks SumUp for the card-reader sales since the last
  * check, works out which product (and variant) each line of the sale was, and
- * lowers its stock. A refund in SumUp puts the items back.
+ * lowers its stock. A refund in SumUp puts the items back. Refunds are made in
+ * SumUp only, and always for the whole sale. SumUp doesn't mark the sale itself
+ * as refunded (it stays SUCCESSFUL): it gives the sale a refunded_amount and adds
+ * a separate REFUND entry that points at the sale by transaction_id.
  *
  * SumUp names the products in a sale but gives no product code, so a line is
  * matched by name: the shop's own product name, plus the variant's label for a
@@ -277,7 +280,7 @@ function sumup_sync(PDO $pdo, ?callable $get = null, ?int $now = null): array
 
     $base  = '/v2.1/merchants/' . rawurlencode($merchant) . '/transactions';
     $query = http_build_query(['changes_since' => gmdate('Y-m-d\TH:i:s\Z', $from), 'order' => 'ascending', 'limit' => 100])
-           . '&payment_types[]=POS&types[]=PAYMENT&statuses[]=SUCCESSFUL&statuses[]=REFUNDED';
+           . '&payment_types[]=POS&types[]=PAYMENT&types[]=REFUND&statuses[]=SUCCESSFUL&statuses[]=REFUNDED';
 
     $catalog = sumup_catalog($pdo);
     $index   = sumup_catalog_index($catalog);
@@ -306,20 +309,27 @@ function sumup_sync(PDO $pdo, ?callable $get = null, ?int $now = null): array
     return $sum;
 }
 
-/** One sale from SumUp's history: take its items out of stock, or put them back if it was refunded. */
+/** One entry from SumUp's history: a sale takes its items out of stock; a refunded sale puts them back. */
 function sumup_sync_one(PDO $pdo, callable $get, string $base, array $tx, array $index, array $map, array &$sum): void
 {
-    $id     = (string) ($tx['id'] ?? $tx['transaction_id'] ?? '');
+    $type   = (string) ($tx['type'] ?? 'PAYMENT');
     $status = (string) ($tx['status'] ?? '');
+    if ($type === 'REFUND') {
+        sumup_sync_refund_entry($pdo, $tx, $sum);
+        return;
+    }
+    $id     = (string) ($tx['id'] ?? $tx['transaction_id'] ?? '');
     $time   = sumup_parse_time((string) ($tx['timestamp'] ?? ''));
-    if ($id === '' || $time === null || !in_array($status, ['SUCCESSFUL', 'REFUNDED'], true)) return;
+    if ($type !== 'PAYMENT' || $id === '' || $time === null || !in_array($status, ['SUCCESSFUL', 'REFUNDED'], true)) return;
+    // Refunds are always for the whole sale, so any refunded amount means all of it came back.
+    $refunded = $status === 'REFUNDED' || (float) ($tx['refunded_amount'] ?? 0) > 0;
 
     $row = $pdo->prepare('SELECT id, `lines`, refunded_at FROM sumup_sales WHERE transaction_id = ?');
     $row->execute([$id]);
     $existing = $row->fetch(PDO::FETCH_ASSOC);
 
     if ($existing) {
-        if ($status === 'REFUNDED' && $existing['refunded_at'] === null) {
+        if ($refunded && $existing['refunded_at'] === null) {
             $sum['items_back'] += sumup_refund_sale($pdo, (int) $existing['id']);
             $sum['refunds']++;
         }
@@ -337,7 +347,6 @@ function sumup_sync_one(PDO $pdo, callable $get, string $base, array $tx, array 
         $lines[] = ['name' => $name, 'quantity' => $qty, 'product_id' => $hit[0] ?? null, 'variant_id' => $hit[1] ?? null,
                     'done' => false, 'skipped' => false];
     }
-    $refunded = $status === 'REFUNDED';
 
     $pdo->beginTransaction();
     try {
@@ -370,6 +379,22 @@ function sumup_sync_one(PDO $pdo, callable $get, string $base, array $tx, array 
     }
     $sum['new_sales']++;
     if ($attention) $sum['attention']++;
+}
+
+/**
+ * SumUp's own entry for a refund: put back what its sale took. A refund of a
+ * sale not seen yet is left alone — the sale comes with its refunded_amount.
+ */
+function sumup_sync_refund_entry(PDO $pdo, array $tx, array &$sum): void
+{
+    $sale_tx = (string) ($tx['transaction_id'] ?? '');
+    if ($sale_tx === '' || !in_array((string) ($tx['status'] ?? ''), ['SUCCESSFUL', 'REFUNDED'], true)) return;
+    $row = $pdo->prepare('SELECT id FROM sumup_sales WHERE transaction_id = ? AND refunded_at IS NULL');
+    $row->execute([$sale_tx]);
+    $sale_id = $row->fetchColumn();
+    if ($sale_id === false) return;
+    $sum['items_back'] += sumup_refund_sale($pdo, (int) $sale_id);
+    $sum['refunds']++;
 }
 
 /** A sale refunded in SumUp: put back what it took. Returns how many items went back. */
