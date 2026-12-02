@@ -93,6 +93,37 @@ function orders_paid_donations_without_cert(PDO $pdo): array {
 }
 
 /**
+ * Product orders whose customer asked for an invoice at checkout („Нуждая се от
+ * фактура“) and that don't have one yet, oldest first — the dashboard list
+ * „За фактуриране“. Cancelled orders are left out, and an order paid online
+ * (card / IRIS) only counts once it is paid, as for „За изпращане“. Each row
+ * gets `company_name` from the invoice details (empty when none was given).
+ */
+function orders_needing_invoice(PDO $pdo): array {
+    $stmt = $pdo->query(
+        "SELECT o.id, o.order_number, o.customer_name, o.total_eur, o.invoice_data
+         FROM orders o
+         LEFT JOIN documents d ON d.order_id = o.id AND d.type = 'invoice'
+         WHERE o.type = 'physical'
+           AND o.status <> 'cancelled'
+           AND (o.payment_status = 'paid' OR COALESCE(o.payment_method, '') NOT IN ('card', 'iris'))
+           AND (CASE WHEN JSON_VALID(o.invoice_data)
+                     THEN JSON_UNQUOTE(JSON_EXTRACT(o.invoice_data, '$.needs_invoice'))
+                END) IN ('true', '1')
+           AND d.id IS NULL
+         ORDER BY o.created_at ASC, o.id ASC"
+    );
+    $rows = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $inv = json_decode($row['invoice_data'] ?? 'null', true);
+        $row['company_name'] = is_array($inv) ? trim((string)($inv['company_name'] ?? '')) : '';
+        unset($row['invoice_data']);
+        $rows[] = $row;
+    }
+    return $rows;
+}
+
+/**
  * Mark paid donations as „Сертификатът не е нужен“, so they leave the dashboard
  * list „Дарения без сертификат“. Orders that aren't paid donations, that already
  * have a certificate or that are already marked are left alone.

@@ -97,6 +97,12 @@ if ($can_shop && module_certificates_enabled()) {
     $uncerted_donations = orders_paid_donations_without_cert($pdo);
 }
 
+// ── Orders whose customer asked for an invoice that isn't issued yet ─────────
+$uninvoiced_orders = [];
+if ($can_shop) {
+    $uninvoiced_orders = orders_needing_invoice($pdo);
+}
+
 // ── Physical orders awaiting shipping (new + confirmed, must have delivery_type) ──
 // delivery_type is always set at checkout for real physical orders; filtering it
 // out also drops any orders that were accidentally stored with type='physical'.
@@ -467,6 +473,34 @@ if (admin_is_admin()):
     <?php endif; ?>
   </div>
   <?php endif; ?>
+
+  <!-- Orders that asked for an invoice that isn't issued yet -->
+  <section aria-labelledby="uninvoiced-title" style="flex:1 1 260px;min-width:0;background:#fff;border:1px solid var(--border);border-radius:8px;padding:.85rem 1rem;">
+    <div style="display:flex;align-items:center;gap:.4rem;margin-bottom:.6rem;">
+      <h3 id="uninvoiced-title" style="font-size:.72rem;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--text-muted);margin:0;flex:1;">За фактуриране</h3>
+      <?php if ($uninvoiced_orders): ?>
+      <span aria-label="<?= count($uninvoiced_orders) ?> поръчки чакат фактура" style="display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 5px;border-radius:10px;font-size:.67rem;font-weight:700;color:#fff;background:var(--teal);"><?= count($uninvoiced_orders) ?></span>
+      <?php endif; ?>
+    </div>
+    <?php if (!$uninvoiced_orders): ?>
+      <p style="font-size:.78rem;color:var(--text-muted);font-style:italic;margin:0;">Няма поръчки, които чакат фактура.</p>
+    <?php else: ?>
+      <div style="max-height:168px;overflow-y:auto;">
+      <?php foreach ($uninvoiced_orders as $inv):
+        $inv_who = $inv['company_name'] !== '' ? $inv['company_name'] : $inv['customer_name'];
+      ?>
+      <a href="/admin/order-view.php?id=<?= (int)$inv['id'] ?>"
+         style="display:flex;align-items:center;gap:.45rem;padding:.35rem .5rem;border-radius:4px;font-size:.76rem;background:#fff;margin-bottom:.28rem;border:1px solid var(--border);text-decoration:none;color:inherit;"
+         onmouseover="this.style.background='var(--warm-grey)'" onmouseout="this.style.background='#fff'">
+        <span aria-hidden="true" style="width:6px;height:6px;border-radius:50%;flex-shrink:0;background:var(--teal);"></span>
+        <span style="font-weight:600;flex-shrink:0;white-space:nowrap;"><?= h($inv['order_number']) ?></span>
+        <span style="color:var(--text-muted);font-size:.68rem;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"><?= h($inv_who) ?> · <?= format_eur((float)$inv['total_eur']) ?></span>
+        <span style="font-size:.68rem;color:var(--teal);font-weight:600;flex-shrink:0;">Издай фактура →</span>
+      </a>
+      <?php endforeach; ?>
+      </div>
+    <?php endif; ?>
+  </section>
 
   <!-- Physical orders + pledges awaiting shipping -->
   <div style="flex:1 1 260px;min-width:0;background:#fff;border:1px solid var(--border);border-radius:8px;padding:.85rem 1rem;">
