@@ -64,7 +64,11 @@ function document_issue(PDO $pdo, array $order, array $items, string $doc_type, 
         $doc_formatted = (string) ($existing['formatted_number'] ?: str_pad((string) $doc_number, $pad, '0', STR_PAD_LEFT));
     } else {
         try {
-            $doc_number = document_sequence_next($pdo, $sequence_type);
+            // Named, so a retry after a failed PDF gets the same number from a shared
+            // counter. Not for certificates: an unsigned one can be deleted and issued anew.
+            $ref = $doc_type === 'donation_cert' ? ''
+                 : trim(($order['order_number'] ?? ('order ' . $order_id)) . ' ' . $doc_type . ($refund_id > 0 ? ' refund ' . $refund_id : ''));
+            $doc_number = document_sequence_next($pdo, $sequence_type, $ref);
         } catch (Throwable $e) {
             _om_log('ERROR', 'document_issue: sequence error: ' . $e->getMessage());
             throw new DocumentIssueError($e instanceof RuntimeException ? $e->getMessage() : 'Грешка при генериране на номер на документ.');

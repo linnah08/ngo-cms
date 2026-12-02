@@ -716,7 +716,13 @@ foreach (site_document_types() as $_dt => $_dv) {
   <p class="admin-meta" style="margin-bottom:1.5rem;">
     Всеки нов документ взима следващия номер от брояча; повторното генериране на вече издаден документ запазва номера му. Задайте желания начален номер преди да генерирате.
   </p>
-  <?php if ($seq_shared): ?>
+  <?php $seq_home = document_sequence_home_name(); ?>
+  <?php if ($seq_home !== ''): ?>
+  <p role="note" style="margin:-.75rem 0 1.5rem;padding:.75rem 1rem;border-left:4px solid var(--teal);background:var(--bg-subtle, #f4f8f9);font-size:.9rem;">
+    <strong>ⓘ Номерацията се води на <?= h($seq_home) ?>.</strong>
+    Този сайт взима всеки номер оттам, така че номер не се повтаря. Следващият номер се променя в админа на <?= h($seq_home) ?>.
+  </p>
+  <?php elseif ($seq_shared): ?>
   <p role="note" style="margin:-.75rem 0 1.5rem;padding:.75rem 1rem;border-left:4px solid var(--teal);background:var(--bg-subtle, #f4f8f9);font-size:.9rem;">
     <strong>ⓘ Номерацията е обща с другия сайт на организацията.</strong>
     Двата сайта взимат номерата от един и същи брояч, така че номер не се повтаря. Промяна тук важи и за другия сайт.
@@ -752,6 +758,7 @@ foreach (site_document_types() as $_dt => $_dv) {
           <input type="hidden" name="section"  value="doc_sequence_set">
           <input type="hidden" name="seq_type" value="<?= $type ?>">
           <input type="number" name="next_number" value="<?= $next ?>" min="1"
+                 aria-label="Следващ номер — <?= h($label) ?>"
                  style="width:90px;padding:.4rem .6rem;border:1px solid var(--border);border-radius:6px;font-size:.875rem;font-family:monospace;text-align:center;">
           <button type="submit" class="btn btn--outline" style="font-size:.85rem;padding:.4rem .9rem;">
             Задай
@@ -773,6 +780,33 @@ foreach (site_document_types() as $_dt => $_dv) {
     </div>
   </div>
   <?php endforeach; ?>
+
+  <?php
+  // On the site that keeps the counters: which numbers the other site took.
+  $seq_claims = [];
+  if (document_sequence_config()['clients'] !== []) {
+      try { $seq_claims = document_sequence_recent_claims($pdo); } catch (Throwable) { $seq_claims = []; }
+  }
+  ?>
+  <?php if ($seq_claims): ?>
+  <h3 style="font-size:1rem;margin:1.5rem 0 .5rem;">Номера, взети от другия сайт</h3>
+  <div style="overflow-x:auto;">
+    <table class="admin-table" style="width:100%;font-size:.875rem;">
+      <thead><tr><th scope="col">Сайт</th><th scope="col">Документ</th><th scope="col">Номер</th><th scope="col">За</th><th scope="col">Кога</th></tr></thead>
+      <tbody>
+      <?php foreach ($seq_claims as $c): ?>
+        <tr>
+          <td><?= h($c['client']) ?></td>
+          <td><?= h($seq_labels[$c['type']] ?? $c['type']) ?></td>
+          <td style="font-family:monospace;"><?= h(str_pad((string) $c['number'], $seq_digits[$c['type']] ?? 10, '0', STR_PAD_LEFT)) ?></td>
+          <td><?= h((string) ($c['ref'] ?? '—')) ?></td>
+          <td><?= h(date('d.m.Y H:i', strtotime($c['created_at']))) ?></td>
+        </tr>
+      <?php endforeach; ?>
+      </tbody>
+    </table>
+  </div>
+  <?php endif; ?>
 </section>
 
 <?php require_once $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/admin-footer.php'; ?>

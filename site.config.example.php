@@ -110,14 +110,15 @@ define('FEATURE_SELF_UPDATE', true);
 
 // ── Document numbering ────────────────────────────────────────────────────────
 // One organisation issuing invoices, receipts and certificates from two sites
-// keeps one numbering: name the other site's database (same MySQL server) here,
-// and give this site's database user access to it in the hosting panel. The
-// first number continues after the higher of the two sites' counters. Leave it
-// out when this site numbers on its own.
-// define('DOC_SEQUENCE_DB', 'otheraccount_othersite');
-// On the site whose database holds the counters, so its admin says the
-// numbering is shared:
-// define('DOC_SEQUENCE_SHARED', true);
+// keeps one numbering. One site keeps the counters; the other asks it for each
+// number over HTTPS, with a key both sites know (make one with
+// php -r 'echo bin2hex(random_bytes(32));'). Leave both out when this site
+// numbers on its own.
+// On the site that keeps the counters — the other site's name and key:
+// define('DOC_SEQUENCE_CLIENTS', ['othersite.example' => 'the-same-long-random-key']);
+// On the other site — where to ask, and the key:
+// define('DOC_SEQUENCE_URL', 'https://homesite.example');
+// define('DOC_SEQUENCE_KEY', 'the-same-long-random-key');
 
 // ── Newsletter ────────────────────────────────────────────────────────────────
 // A "Donate now" box at the bottom of every newsletter sent to subscribers.
