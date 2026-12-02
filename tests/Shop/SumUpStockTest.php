@@ -277,6 +277,33 @@ final class SumUpStockTest extends TestCase
         $this->assertSame(['new_sales' => 0, 'items_out' => 0, 'refunds' => 0, 'items_back' => 0, 'attention' => 0], $sum);
     }
 
+    /**
+     * A variant whose stock another site keeps (SHARED_STOCK): a card sale lowers
+     * that site's count, and a refund puts it back there. The "other site" is the
+     * test database itself, as in SharedStockTest.
+     */
+    public function testASaleOfASharedItemChangesTheOtherSitesCount(): void
+    {
+        $this->requireDb();
+        $home  = $this->product('PHPUnit Дом ' . uniqid(), 0, ['Дом' => 10]);
+        $label = 'PHPUnit Ледоразбивачи ' . uniqid();
+        $here  = $this->product('PHPUnit Лафетки ' . uniqid(), 0, [$label => 10]);
+        $GLOBALS['_shared_stock_config'] = ['db' => DB_NAME, 'name' => 'lafetki.test',
+                                            'variants' => [$here['variants'][$label] => $home['variants']['Дом']]];
+        try {
+            $sale = $this->tx('SUCCESSFUL', [['name' => $label, 'quantity' => 3]]);
+            sumup_sync(self::$pdo, $this->fake([$sale]));
+            $this->assertSame(7, $this->stock($home['id'], $home['variants']['Дом']), 'the other site\'s count is the real one');
+            $this->assertSame(7, $this->stock($here['id'], $here['variants'][$label]), 'and this site\'s copy follows it');
+
+            $sale['status'] = 'REFUNDED';
+            sumup_sync(self::$pdo, $this->fake([$sale]));
+            $this->assertSame(10, $this->stock($home['id'], $home['variants']['Дом']));
+        } finally {
+            unset($GLOBALS['_shared_stock_config']);
+        }
+    }
+
     public function testOldSalesCountButAnAlreadyRefundedSaleLeavesStockAlone(): void
     {
         $this->requireDb();
