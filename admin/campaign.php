@@ -314,13 +314,14 @@ require $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/admin-header.php';
     <!-- Meta description -->
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:1rem;margin-bottom:1rem;">
       <div>
-        <label style="<?= $lbl ?>">Мета описание (БГ) <span style="font-size:.72rem;color:#9b9590;font-weight:400;">— текстът, показван при споделяне на връзката</span></label>
+        <label for="campaignMetaDesc" style="<?= $lbl ?>">Мета описание (БГ)</label>
         <input type="text" name="campaign_meta_description" id="campaignMetaDesc"
-               value="<?= h($meta_desc) ?>" style="<?= $inp ?>"
+               value="<?= h($meta_desc) ?>" style="<?= $inp ?>" aria-describedby="campaignMetaDescHint"
                placeholder="Подкрепи кампанията — ...">
+        <small id="campaignMetaDescHint" style="display:block;font-size:.78rem;line-height:1.4;color:var(--text-muted);margin-top:.3rem;">Текстът, показван при споделяне на връзката.</small>
       </div>
       <div>
-        <label style="<?= $lbl ?>">Meta description <?= $lbl_en_badge ?></label>
+        <label for="campaignMetaDescEn" style="<?= $lbl ?>">Meta description <?= $lbl_en_badge ?></label>
         <input type="text" name="campaign_meta_description_en" id="campaignMetaDescEn"
                value="<?= h($meta_desc_en) ?>" style="<?= $inp ?>"
                placeholder="Support our campaign — ...">

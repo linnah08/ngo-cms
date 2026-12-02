@@ -73,6 +73,7 @@ Part of every UI change, admin included, not a later pass. **When a visual or la
 
 - Run `php vendor/bin/phpunit` after every non-trivial change; fix failures before moving on. Don't ship code that breaks tests, even "just UI".
 - Every new feature, function, DB query, API handler or AJAX endpoint gets a test in `tests/` (PHPUnit 13, bootstrap `tests/bootstrap.php`).
+- After adding or changing a form or screen, run `npx playwright test form-layout --project=chromium` (browser tests in `tests/Browser/`, logged in as a seeded local admin). It catches fields that don't line up and cut-off buttons; a screen not reachable from the admin side menu gets added to that spec.
 - When a rule can be checked mechanically, prefer a test over prose — see `TranslateButtonCoverageTest`, `EditModeCoverageTest`, `Security/AdminEndpointGuardsTest`, `NoNativeConfirmTest`, `MigrationPortabilityTest`, the asset-version tests.
 - **Tests must pass with any module off.** This checkout runs with every optional module on; NGOs switch some off (lafetki: Дарения, Кампания). A test that needs a module starts with `skip_unless_modules_on('<module>')` (or `skip_unless_any_module_on()`); a test of the switches themselves (it sets `FEATURE_*` or the saved switches) goes in `#[Group('module-switches')]`. Before tagging a release, `tests/modules-off.sh` (the suite with every registry module off, `module-switches` left out) must pass — the pre-push hook runs it when a `v*` tag is pushed and blocks the push on a failure, so push the tag from a clean checkout of its commit.
 
