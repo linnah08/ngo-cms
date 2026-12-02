@@ -869,34 +869,36 @@ require $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/admin-header.php';
             <?php endif; ?>
             Ако поръчката има фактура, се издава кредитно известие за сумата. Клиентът получава имейл.
           </p>
-          <form method="POST" id="partialRefundForm" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:.75rem;align-items:end;"
+          <form method="POST" id="partialRefundForm" style="display:grid;gap:1rem;max-width:40rem;"
                 data-confirm="" data-confirm-ok="<?= $rf_card ? 'Върни сумата' : 'Отбележи' ?>">
             <?= csrf_field() ?>
             <input type="hidden" name="action" value="partial_refund">
-            <div>
-              <label for="refundAmount" style="display:block;font-size:.8rem;font-weight:600;margin-bottom:.3rem;">Сума (€)</label>
-              <input type="text" id="refundAmount" name="refund_amount" inputmode="decimal" autocomplete="off" required
-                     value="<?= h($rf_values['amount']) ?>" aria-describedby="refundAmountHint"
-                     style="width:100%;box-sizing:border-box;padding:.5rem .65rem;border:1px solid #767676;border-radius:6px;font-size:.9rem;font-family:inherit;min-height:44px;">
-              <small id="refundAmountHint" style="display:block;font-size:.75rem;color:var(--text-muted);margin-top:.2rem;">До <?= h(number_format($refundable, 2, '.', '')) ?></small>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(12rem,1fr));gap:1rem;align-items:start;">
+              <div>
+                <label for="refundAmount" style="display:block;font-size:.85rem;font-weight:600;color:var(--text);text-transform:none;letter-spacing:normal;line-height:1.4;margin:0 0 .35rem;">Сума (€)</label>
+                <input type="text" id="refundAmount" name="refund_amount" inputmode="decimal" autocomplete="off" required
+                       value="<?= h($rf_values['amount']) ?>" aria-describedby="refundAmountHint"
+                       style="width:100%;box-sizing:border-box;padding:.5rem .65rem;border:1px solid #767676;border-radius:6px;font-size:.95rem;font-family:inherit;min-height:44px;margin:0;">
+                <small id="refundAmountHint" style="display:block;font-size:.8rem;line-height:1.4;color:var(--text-muted);margin-top:.3rem;">До <?= h(format_eur($refundable)) ?></small>
+              </div>
+              <div>
+                <label for="refundReason" style="display:block;font-size:.85rem;font-weight:600;color:var(--text);text-transform:none;letter-spacing:normal;line-height:1.4;margin:0 0 .35rem;">Причина</label>
+                <select id="refundReason" name="refund_reason" required
+                        style="width:100%;box-sizing:border-box;padding:.5rem .65rem;border:1px solid #767676;border-radius:6px;font-size:.95rem;font-family:inherit;min-height:44px;margin:0;">
+                  <?php foreach (ORDER_REFUND_REASONS as $rk => $rl): ?>
+                    <option value="<?= h($rk) ?>" <?= $rf_values['reason'] === $rk ? 'selected' : '' ?>><?= h($rl[0]) ?></option>
+                  <?php endforeach; ?>
+                </select>
+              </div>
             </div>
             <div>
-              <label for="refundReason" style="display:block;font-size:.8rem;font-weight:600;margin-bottom:.3rem;">Причина</label>
-              <select id="refundReason" name="refund_reason" required
-                      style="width:100%;box-sizing:border-box;padding:.5rem .65rem;border:1px solid #767676;border-radius:6px;font-size:.9rem;font-family:inherit;min-height:44px;">
-                <?php foreach (ORDER_REFUND_REASONS as $rk => $rl): ?>
-                  <option value="<?= h($rk) ?>" <?= $rf_values['reason'] === $rk ? 'selected' : '' ?>><?= h($rl[0]) ?></option>
-                <?php endforeach; ?>
-              </select>
-            </div>
-            <div style="grid-column:span 2;min-width:0;">
-              <label for="refundNote" style="display:block;font-size:.8rem;font-weight:600;margin-bottom:.3rem;">Пояснение <span style="font-weight:400;color:var(--text-muted);">(по избор)</span></label>
+              <label for="refundNote" style="display:block;font-size:.85rem;font-weight:600;color:var(--text);text-transform:none;letter-spacing:normal;line-height:1.4;margin:0 0 .35rem;">Пояснение <span style="font-weight:400;color:var(--text-muted);">(по избор)</span></label>
               <input type="text" id="refundNote" name="refund_note" maxlength="255" value="<?= h($rf_values['note']) ?>" aria-describedby="refundNoteHint"
-                     style="width:100%;box-sizing:border-box;padding:.5rem .65rem;border:1px solid #767676;border-radius:6px;font-size:.9rem;font-family:inherit;min-height:44px;">
-              <small id="refundNoteHint" style="display:block;font-size:.75rem;color:var(--text-muted);margin-top:.2rem;">Например „надплатена доставка“. Появява се в кредитното известие.</small>
+                     style="width:100%;box-sizing:border-box;padding:.5rem .65rem;border:1px solid #767676;border-radius:6px;font-size:.95rem;font-family:inherit;min-height:44px;margin:0;">
+              <small id="refundNoteHint" style="display:block;font-size:.8rem;line-height:1.4;color:var(--text-muted);margin-top:.3rem;">Например „надплатена доставка“. Появява се в кредитното известие.</small>
             </div>
             <div>
-              <button type="submit" class="btn btn--primary" style="min-height:44px;width:100%;"><?= $rf_card ? 'Върни сумата' : 'Отбележи като върната' ?></button>
+              <button type="submit" class="btn btn--primary" style="min-height:44px;"><?= $rf_card ? 'Върни сумата' : 'Отбележи като върната' ?></button>
             </div>
           </form>
           <script>
