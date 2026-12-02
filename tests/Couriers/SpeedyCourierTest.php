@@ -3,6 +3,8 @@
 use PHPUnit\Framework\TestCase;
 use PHPUnit\Framework\Attributes\Group;
 
+require_once __DIR__ . '/../Support/SkipsWhenCourierUnreachable.php';
+
 /**
  * Integration tests for SpeedyCourier.
  *
@@ -17,6 +19,8 @@ use PHPUnit\Framework\Attributes\Group;
 #[Group('integration')]
 class SpeedyCourierTest extends TestCase
 {
+    use SkipsWhenCourierUnreachable;
+
     private SpeedyCourier $speedy;
 
     protected function setUp(): void

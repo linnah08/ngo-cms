@@ -4,6 +4,8 @@ use PHPUnit\Framework\TestCase;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\DataProvider;
 
+require_once __DIR__ . '/../Support/SkipsWhenCourierUnreachable.php';
+
 /**
  * Integration tests for BoxNowCourier.
  *
@@ -16,6 +18,8 @@ use PHPUnit\Framework\Attributes\DataProvider;
 #[Group('integration')]
 class BoxNowCourierTest extends TestCase
 {
+    use SkipsWhenCourierUnreachable;
+
     private BoxNowCourier $boxnow;
 
     protected function setUp(): void
