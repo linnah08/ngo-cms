@@ -247,6 +247,25 @@ final class PartialRefundTest extends TestCase
     }
 
     #[Group('db')]
+    public function testThePartialRefundsCreditNoteIsListedUnderDocuments(): void
+    {
+        $this->needDb();
+        $order = $this->paidOrder();
+        $this->withInvoice($order);
+        $res = order_partial_refund(self::$pdo, $order, '4.57', 'shipping', '', 'Тест', $this->dsk(0, 457));
+        $this->assertTrue($res['ok'], $res['message']);
+        $row = order_refunds_list(self::$pdo, (int) $order['id'])[0];
+
+        $page = run_admin_page('admin/order-view.php', [], ['method' => 'GET', 'get' => ['id' => (int) $order['id']]]);
+        $this->assertSame(200, $page['status']);
+        $docs = substr($page['body'], (int) strpos($page['body'], '<h3 style="margin-top:0;font-size:1rem;">Документи</h3>'));
+        $this->assertStringContainsString('Кредитни известия', $docs, 'shown in the Документи box, not only under Плащане');
+        $this->assertStringContainsString('№ ' . $row['doc_number'], $docs);
+        $this->assertStringContainsString('/admin/download-document.php?id=' . (int) $row['doc_id'], $docs);
+        $this->assertDoesNotMatchRegularExpression('/(Warning|Notice|Deprecated|Fatal error):/', $page['body']);
+    }
+
+    #[Group('db')]
     public function testOrderPageRecordsARefundAndListsIt(): void
     {
         $this->needDb();

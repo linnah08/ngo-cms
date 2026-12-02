@@ -1325,6 +1325,35 @@ require $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/admin-header.php';
       </div>
       <?php endif; ?>
 
+      <?php
+        // Credit notes for partial refunds (the refund list under Плащане issues them)
+        $docs_by_id      = array_column($existing_docs, null, 'id');
+        $refund_credits  = array_values(array_filter($order_refunds ?? [], fn($rf) => !empty($rf['doc_id'])));
+      ?>
+      <?php if ($refund_credits): ?>
+      <div style="margin-bottom:1rem;">
+        <div style="font-size:.8rem;font-weight:600;color:var(--text-muted);text-transform:uppercase;letter-spacing:.06em;margin-bottom:.5rem;">
+          Кредитни известия
+        </div>
+        <ul style="list-style:none;margin:0;padding:0;">
+        <?php foreach ($refund_credits as $rf):
+          $cn_at = (string) ($docs_by_id[$rf['doc_id']]['generated_at'] ?? $rf['created_at']);
+        ?>
+          <li style="display:flex;align-items:center;justify-content:space-between;gap:.5rem;flex-wrap:wrap;margin-bottom:.4rem;">
+            <span style="font-size:.8rem;color:var(--text-muted);">
+              № <?= h($rf['doc_number']) ?> &nbsp;·&nbsp; <?= h(substr($cn_at, 0, 16)) ?>
+              &nbsp;·&nbsp; върнати <?= h(format_eur((float) $rf['amount_eur'])) ?>
+            </span>
+            <a href="/admin/download-document.php?id=<?= (int) $rf['doc_id'] ?>" target="_blank" rel="noopener"
+               class="btn btn--outline" style="font-size:.8rem;padding:.3rem .75rem;min-height:44px;">
+              📄 Преглед<span class="sr-only"> на кредитно известие № <?= h($rf['doc_number']) ?> (отваря се в нов прозорец)</span>
+            </a>
+          </li>
+        <?php endforeach; ?>
+        </ul>
+      </div>
+      <?php endif; ?>
+
       <?php if ($has_donation):
         $existing_cert = $docs_by_type['donation_cert'] ?? null;
       ?>
