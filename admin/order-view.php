@@ -1438,7 +1438,7 @@ require $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/admin-header.php';
             <?= csrf_field() ?>
             <input type="hidden" name="action" value="cert_not_needed">
             <button type="submit" style="background:none;border:none;padding:.2rem;font-family:inherit;font-size:.78rem;color:var(--text-muted);text-decoration:underline;cursor:pointer;">
-              Не е нужен сертификат за това дарение
+              Отбележи, че не е нужен сертификат
             </button>
           </form>
           <?php endif; ?>

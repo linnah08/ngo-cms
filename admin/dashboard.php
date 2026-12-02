@@ -436,7 +436,7 @@ if (admin_is_admin()):
           <input type="checkbox" id="uncerted-all" style="width:16px;height:16px;margin:0;cursor:pointer;"> Избери всички
         </label>
         <button type="submit" id="uncerted-bulk" disabled
-                style="margin-left:auto;padding:.3rem .6rem;border-radius:4px;font-size:.72rem;font-family:inherit;font-weight:600;background:#fff;border:1px solid var(--border);color:var(--text-muted);cursor:pointer;">Не е нужен сертификат за избраните</button>
+                style="margin-left:auto;padding:.3rem .6rem;border-radius:4px;font-size:.72rem;font-family:inherit;font-weight:600;background:#fff;border:1px solid var(--border);color:var(--text-muted);cursor:pointer;">Отбележи избраните: не е нужен сертификат</button>
       </div>
       </form>
       <script>
@@ -451,8 +451,8 @@ if (admin_is_admin()):
           bulk.disabled = n === 0;
           bulk.style.opacity = n === 0 ? '.55' : '1';
           bulk.style.cursor = n === 0 ? 'default' : 'pointer';
-          bulk.textContent = n === 0 ? 'Не е нужен сертификат за избраните'
-                                     : 'Не е нужен сертификат за избраните (' + n + ')';
+          bulk.textContent = n === 0 ? 'Отбележи избраните: не е нужен сертификат'
+                                     : 'Отбележи избраните: не е нужен сертификат (' + n + ')';
           all.checked = n === cbs.length;
           all.indeterminate = n > 0 && n < cbs.length;
         }
