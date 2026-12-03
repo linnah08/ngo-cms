@@ -72,6 +72,11 @@ abstract class DocumentGenerator {
         return $d ? date_format($d, 'd.m.Y') : substr($date, 0, 10);
     }
 
+    /** The document's issue date (d.m.Y): when it was first issued, today for a new one. */
+    protected static function issueDate(array $document): string {
+        return self::fmtDate((string) ($document['issued_at'] ?? date('Y-m-d H:i:s')));
+    }
+
     protected static function h(string $s): string {
         return htmlspecialchars($s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
     }

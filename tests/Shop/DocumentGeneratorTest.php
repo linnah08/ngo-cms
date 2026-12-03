@@ -141,6 +141,40 @@ final class DocumentGeneratorTest extends TestCase
         $this->assertStringContainsString('15.01.2026', $html);
     }
 
+    public function test_late_invoice_is_dated_when_issued_with_the_sale_as_tax_event(): void
+    {
+        // An August order invoiced in December: the invoice's own date is December
+        // (so its number stays in date order), the tax event is still the sale.
+        $html = (new TestableInvoiceGenerator())->html(
+            $this->order(['created_at' => '2026-08-14 09:00:00']), $this->items(),
+            $this->doc(['issued_at' => '2026-12-03 11:20:00']));
+        $this->assertMatchesRegularExpression('/Дата: <strong[^>]*>03\.12\.2026</', $html);
+        $this->assertMatchesRegularExpression('/Дата на данъчното събитие: <strong[^>]*>14\.08\.2026</', $html);
+        $this->assertDoesNotMatchRegularExpression('/>Дата: <strong[^>]*>14\.08\.2026</', $html);
+    }
+
+    public function test_invoice_without_issue_date_is_dated_today(): void
+    {
+        $html = (new TestableInvoiceGenerator())->html($this->order(), $this->items(), $this->doc());
+        $this->assertMatchesRegularExpression('/Дата: <strong[^>]*>' . preg_quote(date('d.m.Y'), '/') . '</', $html);
+    }
+
+    public function test_receipt_number_is_dated_when_issued(): void
+    {
+        $html = (new TestableReceiptGenerator())->html(
+            $this->order(['created_at' => '2026-08-14 09:00:00']), $this->items(),
+            $this->doc(['issued_at' => '2026-12-03 11:20:00']));
+        $this->assertStringContainsString('от дата&nbsp; 03.12.2026', $html);
+        $this->assertStringContainsString('14.08.2026', $html, 'the order date is still shown');
+    }
+
+    public function test_regenerated_credit_note_keeps_its_issue_date(): void
+    {
+        $html = (new TestableCreditNoteGenerator())->html($this->order(), $this->items(),
+            $this->doc(['source_formatted_number' => '00055', 'source_date' => '2026-01-10', 'issued_at' => '2026-02-20 10:00:00']));
+        $this->assertStringContainsString('20.02.2026', $html);
+    }
+
     public function test_invoice_shows_shipping_row_when_nonzero(): void
     {
         $html = (new TestableInvoiceGenerator())->html($this->order(['shipping_eur' => 5.00]), $this->items(), $this->doc());

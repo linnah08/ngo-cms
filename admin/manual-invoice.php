@@ -311,9 +311,10 @@ require $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/admin-header.php';
                  value="<?= h($_POST['shipping_eur'] ?? '0') ?>">
         </div>
         <div class="form-group">
-          <label class="form-label" for="invoice_date">Дата</label>
-          <input type="date" id="invoice_date" name="invoice_date" class="form-input"
+          <label class="form-label" for="invoice_date">Дата на продажбата</label>
+          <input type="date" id="invoice_date" name="invoice_date" class="form-input" aria-describedby="invoice_date_hint"
                  value="<?= h($_POST['invoice_date'] ?? date('Y-m-d')) ?>">
+          <div id="invoice_date_hint" style="font-size:.8rem;color:#6b6560;margin-top:4px;">Печата се като дата на данъчното събитие. Фактурата получава днешна дата.</div>
         </div>
         <div class="form-group">
           <label class="form-label" for="payment_method">Плащане</label>

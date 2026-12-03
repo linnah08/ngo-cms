@@ -5,7 +5,7 @@ class CreditNoteGenerator extends DocumentGenerator {
 
     protected function buildHtml(array $order, array $items, array $document): string {
         $f    = self::foundation();
-        $date = self::fmtDate(date('Y-m-d H:i:s')); // credit note date = today
+        $date = self::issueDate($document); // credit note date = the day it is issued, kept on regeneration
         $num  = $document['formatted_number'];
         $c    = self::COLORS;
 

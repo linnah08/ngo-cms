@@ -6,7 +6,8 @@ class InvoiceGenerator extends DocumentGenerator {
     protected function buildHtml(array $order, array $items, array $document): string {
         $f    = self::foundation();
         $inv  = json_decode($order['invoice_data'] ?? '{}', true) ?? [];
-        $date = self::fmtDate($order['created_at']);
+        $date = self::issueDate($document);                // Дата (на издаване)
+        $tax_date = self::fmtDate($order['created_at']);   // Дата на данъчното събитие: the sale
         $num  = $document['formatted_number'];
         $c    = self::COLORS;
 
@@ -190,7 +191,7 @@ class InvoiceGenerator extends DocumentGenerator {
         <!-- Dates -->
         <table style="width:100%;font-size:8.5pt;color:{$mu};margin-bottom:18px;">
           <tr>
-            <td style="text-align:right;">Дата на данъчното събитие: <strong style="color:#1a1a2e;">{$date}</strong></td>
+            <td style="text-align:right;">Дата на данъчното събитие: <strong style="color:#1a1a2e;">{$tax_date}</strong></td>
           </tr>
         </table>
 

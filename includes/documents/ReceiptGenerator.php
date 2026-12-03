@@ -5,7 +5,8 @@ class ReceiptGenerator extends DocumentGenerator {
 
     protected function buildHtml(array $order, array $items, array $document): string {
         $f    = self::foundation();
-        $date = self::fmtDate($order['created_at']);
+        $date       = self::fmtDate($order['created_at']);   // the order's date
+        $issue_date = self::issueDate($document);             // the receipt's own date
         $num  = $document['formatted_number'];
         $c    = self::COLORS;
 
@@ -95,7 +96,7 @@ class ReceiptGenerator extends DocumentGenerator {
 
         <!-- Receipt title + number -->
         <div class="receipt-title">Електронна бележка</div>
-        <div class="receipt-num">#{$num} &nbsp;от дата&nbsp; {$date}</div>
+        <div class="receipt-num">#{$num} &nbsp;от дата&nbsp; {$issue_date}</div>
 
         <!-- Two columns: supplier + transaction details -->
         <table class="two-col" style="width:100%;margin-bottom:14px;border-collapse:collapse;">

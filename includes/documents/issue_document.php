@@ -59,7 +59,13 @@ function document_issue(PDO $pdo, array $order, array $items, string $doc_type, 
     $sequence_type = ($doc_type === 'credit_note') ? 'invoice' : $doc_type;
     $pad           = ($doc_type === 'donation_cert') ? 5 : 10;
 
+    // The issue date printed on the document. A regenerated document keeps the
+    // date it was first issued (with its number); a new one is issued today — never
+    // on the order's date, which for a late document would put a later number
+    // before earlier-dated ones.
+    $issued_at = date('Y-m-d H:i:s');
     if ($existing && (int) $existing['number'] > 0) {
+        if (!empty($existing['generated_at'])) $issued_at = (string) $existing['generated_at'];
         $doc_number    = (int) $existing['number'];
         $doc_formatted = (string) ($existing['formatted_number'] ?: str_pad((string) $doc_number, $pad, '0', STR_PAD_LEFT));
     } else {
@@ -98,6 +104,7 @@ function document_issue(PDO $pdo, array $order, array $items, string $doc_type, 
         'number'           => $doc_number,
         'formatted_number' => $doc_formatted,
         'type'             => $doc_type,
+        'issued_at'        => $issued_at,
     ];
     if ($source_doc) {
         $document['source_formatted_number'] = $source_doc['formatted_number'];
@@ -122,12 +129,12 @@ function document_issue(PDO $pdo, array $order, array $items, string $doc_type, 
 
     try {
         if ($existing) {
-            $pdo->prepare('UPDATE documents SET number = ?, formatted_number = ?, file_path = ?, generated_at = NOW(), signed_at = NULL, signed_by = NULL, emailed_at = NULL WHERE id = ?')
-                ->execute([$doc_number, $doc_formatted, $rel_path, $existing['id']]);
+            $pdo->prepare('UPDATE documents SET number = ?, formatted_number = ?, file_path = ?, generated_at = ?, signed_at = NULL, signed_by = NULL, emailed_at = NULL WHERE id = ?')
+                ->execute([$doc_number, $doc_formatted, $rel_path, $issued_at, $existing['id']]);
             $doc_id = (int) $existing['id'];
         } else {
-            $pdo->prepare('INSERT INTO documents (order_id, type, refund_id, number, formatted_number, file_path) VALUES (?, ?, ?, ?, ?, ?)')
-                ->execute([$order_id, $doc_type, $refund_id, $doc_number, $doc_formatted, $rel_path]);
+            $pdo->prepare('INSERT INTO documents (order_id, type, refund_id, number, formatted_number, file_path, generated_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+                ->execute([$order_id, $doc_type, $refund_id, $doc_number, $doc_formatted, $rel_path, $issued_at]);
             $doc_id = (int) $pdo->lastInsertId();
         }
     } catch (Throwable $e) {

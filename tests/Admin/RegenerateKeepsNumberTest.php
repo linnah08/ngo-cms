@@ -24,16 +24,20 @@ final class RegenerateKeepsNumberTest extends TestCase
         $before = (int) $pdo->query("SELECT last_number FROM document_sequences WHERE type = 'receipt'")->fetchColumn();
         try {
             run_admin_page('admin/generate-document.php', ['order_id' => $order_id, 'doc_type' => 'receipt']);
-            $first = $pdo->query("SELECT number, formatted_number, file_path FROM documents WHERE order_id = $order_id AND type = 'receipt'")->fetch();
+            $first = $pdo->query("SELECT number, formatted_number, file_path, generated_at FROM documents WHERE order_id = $order_id AND type = 'receipt'")->fetch();
             $this->assertNotFalse($first, 'the receipt was issued');
             $files[] = $first['file_path'];
+            // Backdate the first issue, so a regeneration that moved the date would show
+            $pdo->prepare("UPDATE documents SET generated_at = '2026-01-02 03:04:05' WHERE order_id = ? AND type = 'receipt'")->execute([$order_id]);
+            $first['generated_at'] = '2026-01-02 03:04:05';
 
             run_admin_page('admin/generate-document.php', ['order_id' => $order_id, 'doc_type' => 'receipt']);
-            $second = $pdo->query("SELECT number, formatted_number, file_path FROM documents WHERE order_id = $order_id AND type = 'receipt'")->fetch();
+            $second = $pdo->query("SELECT number, formatted_number, file_path, generated_at FROM documents WHERE order_id = $order_id AND type = 'receipt'")->fetch();
             $files[] = $second['file_path'];
 
             $this->assertSame($first['number'], $second['number'], 'regenerating keeps the number');
             $this->assertSame($first['formatted_number'], $second['formatted_number']);
+            $this->assertSame($first['generated_at'], $second['generated_at'], 'regenerating keeps the issue date');
             $this->assertSame($before + 1, (int) $pdo->query("SELECT last_number FROM document_sequences WHERE type = 'receipt'")->fetchColumn(),
                 'the counter moved once, not twice');
         } finally {
