@@ -418,22 +418,27 @@ if (admin_is_admin()):
       <?= csrf_field() ?>
       <div style="max-height:168px;overflow-y:auto;">
       <?php foreach ($uncerted_donations as $don): ?>
-      <div style="display:flex;align-items:center;gap:.35rem;margin-bottom:.28rem;">
+      <?php $don_meta = trim((string)$don['customer_name']); ?>
+      <div style="display:flex;align-items:stretch;gap:.4rem;margin-bottom:.3rem;">
         <input type="checkbox" name="ids[]" value="<?= (int)$don['id'] ?>" class="uncerted-cb"
                aria-label="Избери <?= h($don['order_number']) ?>"
-               style="width:16px;height:16px;margin:0;flex-shrink:0;cursor:pointer;">
+               style="width:16px;height:16px;margin:0;align-self:center;flex-shrink:0;cursor:pointer;">
         <a href="/admin/order-view.php?id=<?= (int)$don['id'] ?>"
-           style="flex:1;min-width:0;display:flex;flex-wrap:nowrap;align-items:center;gap:.45rem;padding:.35rem .5rem;border-radius:4px;font-size:.76rem;background:#fff;border:1px solid var(--border);text-decoration:none;color:inherit;"
+           style="flex:1 1 0;min-width:0;display:flex;flex-direction:column;justify-content:center;gap:.1rem;padding:.3rem .45rem;border-radius:4px;font-size:.76rem;line-height:1.25;background:#fff;border:1px solid var(--border);text-decoration:none;color:inherit;"
            onmouseover="this.style.background='var(--warm-grey)'" onmouseout="this.style.background='#fff'">
-          <span style="width:6px;height:6px;border-radius:50%;flex-shrink:0;background:var(--teal);"></span>
-          <span style="font-weight:600;flex-shrink:0;white-space:nowrap;"><?= h($don['order_number']) ?></span>
-          <span style="color:var(--text-muted);font-size:.68rem;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"><?= h($don['customer_name']) ?> · <?= format_eur((float)$don['donation_eur']) ?></span>
-          <span style="font-size:.68rem;color:var(--teal);font-weight:600;flex-shrink:0;">Генерирай →</span>
+          <span style="display:flex;flex-wrap:wrap;align-items:baseline;column-gap:.4rem;min-width:0;">
+            <span style="flex:1 1 auto;min-width:0;font-weight:600;overflow-wrap:anywhere;"><?= h($don['order_number']) ?></span>
+            <span style="flex-shrink:0;font-size:.7rem;white-space:nowrap;"><?= format_eur((float)$don['donation_eur']) ?></span>
+          </span>
+          <span style="display:flex;align-items:baseline;gap:.4rem;font-size:.68rem;min-width:0;">
+            <span style="flex:1;min-width:0;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"><?= h($don_meta) ?></span>
+            <span style="flex-shrink:0;color:var(--teal);font-weight:600;white-space:nowrap;">Генерирай →</span>
+          </span>
         </a>
         <button type="submit" name="only" value="<?= (int)$don['id'] ?>"
                 title="Това дарение не се нуждае от сертификат — махни го от списъка"
                 aria-label="<?= h($don['order_number']) ?>: сертификатът не е нужен"
-                style="flex-shrink:0;padding:.35rem .45rem;border-radius:4px;font-size:.68rem;font-family:inherit;background:#fff;border:1px solid var(--border);color:var(--text-muted);cursor:pointer;white-space:nowrap;">Не е нужен</button>
+                style="flex:0 0 4.6rem;padding:.25rem .3rem;border-radius:4px;font-size:.66rem;line-height:1.2;font-family:inherit;background:#fff;border:1px solid var(--border);color:var(--text-muted);cursor:pointer;text-align:center;">Не е нужен</button>
       </div>
       <?php endforeach; ?>
       </div>
@@ -442,7 +447,7 @@ if (admin_is_admin()):
           <input type="checkbox" id="uncerted-all" style="width:16px;height:16px;margin:0;cursor:pointer;"> Избери всички
         </label>
         <button type="submit" id="uncerted-bulk" disabled
-                style="margin-left:auto;padding:.3rem .6rem;border-radius:4px;font-size:.72rem;font-family:inherit;font-weight:600;background:#fff;border:1px solid var(--border);color:var(--text-muted);cursor:pointer;">Отбележи избраните: не е нужен сертификат</button>
+                style="margin-left:auto;padding:.3rem .6rem;border-radius:4px;font-size:.72rem;font-family:inherit;font-weight:600;background:#fff;border:1px solid var(--border);color:var(--text-muted);cursor:pointer;white-space:nowrap;">Не е нужен сертификат</button>
       </div>
       </form>
       <script>
@@ -457,8 +462,8 @@ if (admin_is_admin()):
           bulk.disabled = n === 0;
           bulk.style.opacity = n === 0 ? '.55' : '1';
           bulk.style.cursor = n === 0 ? 'default' : 'pointer';
-          bulk.textContent = n === 0 ? 'Отбележи избраните: не е нужен сертификат'
-                                     : 'Отбележи избраните: не е нужен сертификат (' + n + ')';
+          bulk.textContent = n === 0 ? 'Не е нужен сертификат'
+                                     : 'Не е нужен сертификат (' + n + ')';
           all.checked = n === cbs.length;
           all.indeterminate = n > 0 && n < cbs.length;
         }
@@ -490,12 +495,16 @@ if (admin_is_admin()):
         $inv_who = $inv['company_name'] !== '' ? $inv['company_name'] : $inv['customer_name'];
       ?>
       <a href="/admin/order-view.php?id=<?= (int)$inv['id'] ?>"
-         style="display:flex;align-items:center;gap:.45rem;padding:.35rem .5rem;border-radius:4px;font-size:.76rem;background:#fff;margin-bottom:.28rem;border:1px solid var(--border);text-decoration:none;color:inherit;"
+         style="display:flex;flex-direction:column;gap:.1rem;padding:.3rem .45rem;border-radius:4px;font-size:.76rem;line-height:1.25;background:#fff;margin-bottom:.3rem;border:1px solid var(--border);text-decoration:none;color:inherit;"
          onmouseover="this.style.background='var(--warm-grey)'" onmouseout="this.style.background='#fff'">
-        <span aria-hidden="true" style="width:6px;height:6px;border-radius:50%;flex-shrink:0;background:var(--teal);"></span>
-        <span style="font-weight:600;flex-shrink:0;white-space:nowrap;"><?= h($inv['order_number']) ?></span>
-        <span style="color:var(--text-muted);font-size:.68rem;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"><?= h($inv_who) ?> · <?= format_eur((float)$inv['total_eur']) ?></span>
-        <span style="font-size:.68rem;color:var(--teal);font-weight:600;flex-shrink:0;">Издай фактура →</span>
+        <span style="display:flex;flex-wrap:wrap;align-items:baseline;column-gap:.4rem;min-width:0;">
+          <span style="flex:1 1 auto;min-width:0;font-weight:600;overflow-wrap:anywhere;"><?= h($inv['order_number']) ?></span>
+          <span style="flex-shrink:0;font-size:.7rem;white-space:nowrap;"><?= format_eur((float)$inv['total_eur']) ?></span>
+        </span>
+        <span style="display:flex;align-items:baseline;gap:.4rem;font-size:.68rem;min-width:0;">
+          <span style="flex:1;min-width:0;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"><?= h($inv_who) ?></span>
+          <span style="flex-shrink:0;color:var(--teal);font-weight:600;white-space:nowrap;">Издай фактура →</span>
+        </span>
       </a>
       <?php endforeach; ?>
       </div>
