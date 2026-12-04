@@ -49,7 +49,7 @@ final class SpreadsheetAndTextareaEscapingTest extends TestCase
             $this->assertStringContainsString($call, $backers);
         }
         $monthly = (string) file_get_contents(self::root() . '/includes/reports/monthly-orders.php');
-        $this->assertStringContainsString("csv_text(\$row['customer_name'])", $monthly);
+        $this->assertStringContainsString("csv_text(\$r['customer'])", $monthly);
     }
 
     public function test_no_textarea_prints_a_value_without_escaping_it(): void

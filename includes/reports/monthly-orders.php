@@ -71,6 +71,19 @@ function monthly_report_donation_label(string $recipient): string
  */
 function monthly_report_order_lines(array $order): array
 {
+    return array_map(static fn(array $l) => ['label' => $l['label'], 'amount' => $l['amount']],
+                     monthly_report_order_lines_detailed($order));
+}
+
+/**
+ * monthly_report_order_lines(), each line also saying which recipient a
+ * donation went to ('' for a purchase or ticket) — what a combined report needs
+ * to add up one recipient's donations across sites.
+ *
+ * @return array<int, array{label: string, amount: float, recipient: string}>
+ */
+function monthly_report_order_lines_detailed(array $order): array
+{
     if (!function_exists('donation_line_recipient')) {
         require_once dirname(__DIR__) . '/site_extensions.php';
     }
@@ -113,7 +126,7 @@ function monthly_report_order_lines(array $order): array
     $base_label = MONTHLY_REPORT_TYPE_LABELS[$type] ?? 'Покупка';
     $base = round($total - $donation_total, 2);
     if ($type !== 'donation' && $base > 0.0) {
-        $lines[] = ['label' => $base_label, 'amount' => $base];
+        $lines[] = ['label' => $base_label, 'amount' => $base, 'recipient' => ''];
     }
 
     // One explicit row per donation recipient.
@@ -121,30 +134,37 @@ function monthly_report_order_lines(array $order): array
         if ($amount <= 0.0) {
             continue;
         }
-        $lines[] = ['label' => monthly_report_donation_label((string) $recipient), 'amount' => round($amount, 2)];
+        $lines[] = ['label' => monthly_report_donation_label((string) $recipient), 'amount' => round($amount, 2), 'recipient' => (string) $recipient];
     }
 
     // Safety net: never drop an order (e.g. odd/empty data) — one row on its type.
     if (!$lines) {
-        $label = $type === 'donation' ? monthly_report_donation_label(donation_recipient_default()) : $base_label;
-        $lines[] = ['label' => $label, 'amount' => $total];
+        $recipient = $type === 'donation' ? (string) donation_recipient_default() : '';
+        $label     = $type === 'donation' ? monthly_report_donation_label($recipient) : $base_label;
+        $lines[] = ['label' => $label, 'amount' => $total, 'recipient' => $recipient];
     }
 
     return $lines;
 }
 
+/** The label of an in-person card sale (SumUp) in the report. */
+const MONTHLY_REPORT_CARD_READER_LABEL = 'Продажба с карта (SumUp)';
+
+/** This site's name in a combined report ("oddminds.org"). */
+function monthly_report_site_name(): string
+{
+    $host = (string) parse_url(defined('SITE_URL') ? SITE_URL : '', PHP_URL_HOST);
+    return $host !== '' ? preg_replace('/^www\./', '', $host) : 'този сайт';
+}
+
 /**
- * Generate a UTF-8 BOM CSV of paid/refunded orders for a given month, in
- * Bulgarian, for the accountant. Each order is broken into accounting line
- * rows: donations are their own line (per recipient when a site has several),
- * including a donation added on top of a purchase in the same order, and an
- * issued-but-unpaid invoice is marked as such.
+ * This site's report rows for a month: every paid or refunded order, split into
+ * accounting lines (donations their own line, per recipient), and every
+ * in-person card sale made through SumUp.
  *
- * @param int $year  Four-digit year (e.g. 2026)
- * @param int $month Month number 1–12
- * @return string    CSV string with UTF-8 BOM prepended (ready to output or write to file)
+ * @return list<array{date:string, number:string, label:string, status:string, amount:float, customer:string, recipient:string}>
  */
-function generate_monthly_orders_csv(int $year, int $month): string
+function monthly_report_rows(int $year, int $month): array
 {
     $pdo   = get_pdo();
     $start = sprintf('%04d-%02d-01 00:00:00', $year, $month);
@@ -159,28 +179,112 @@ function generate_monthly_orders_csv(int $year, int $month): string
           ORDER BY created_at ASC"
     );
     $stmt->execute([$start, $end]);
-    $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
+    $rows = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $order) {
+        $status = monthly_report_payment_label($order);
+        foreach (monthly_report_order_lines_detailed($order) as $line) {
+            $rows[] = [
+                'date'      => substr((string) $order['created_at'], 0, 10),
+                'number'    => (string) $order['order_number'],
+                'label'     => $line['label'],
+                'status'    => $status,
+                'amount'    => (float) $line['amount'],
+                'customer'  => (string) $order['customer_name'],
+                'recipient' => $line['recipient'],
+            ];
+        }
+    }
+
+    // In-person card sales (SumUp). They are not orders, so the report missed
+    // them; a sale refunded in SumUp shows as returned, like a refunded order.
+    try {
+        $card = $pdo->prepare(
+            "SELECT sold_at, transaction_code, transaction_id, amount, refunded_at
+               FROM sumup_sales
+              WHERE sold_at >= ? AND sold_at <= ?
+              ORDER BY sold_at ASC"
+        );
+        $card->execute([$start, $end]);
+        foreach ($card->fetchAll(PDO::FETCH_ASSOC) as $sale) {
+            $rows[] = [
+                'date'      => substr((string) $sale['sold_at'], 0, 10),
+                'number'    => (string) ($sale['transaction_code'] ?: $sale['transaction_id']),
+                'label'     => MONTHLY_REPORT_CARD_READER_LABEL,
+                'status'    => $sale['refunded_at'] !== null ? MONTHLY_REPORT_STATUS_LABELS['refunded'] : MONTHLY_REPORT_STATUS_LABELS['paid'],
+                'amount'    => (float) $sale['amount'],
+                'customer'  => '',
+                'recipient' => '',
+            ];
+        }
+    } catch (PDOException $e) {
+        // No sumup_sales table yet (migration not run): nothing to add.
+    }
+
+    usort($rows, static fn(array $x, array $y) => strcmp($x['date'], $y['date']));
+    return $rows;
+}
+
+/** What a report's rows add up to as money actually received: paid rows only. */
+function monthly_report_paid_total(array $rows): float
+{
+    $sum = 0.0;
+    foreach ($rows as $r) {
+        if (($r['status'] ?? '') === MONTHLY_REPORT_STATUS_LABELS['paid']) $sum += (float) $r['amount'];
+    }
+    return round($sum, 2);
+}
+
+/** How many orders/sales the rows are (a purchase with a donation is two rows of one order). */
+function monthly_report_order_count(array $rows): int
+{
+    return count(array_unique(array_map(static fn($r) => $r['number'], $rows)));
+}
+
+/**
+ * A UTF-8 BOM CSV of report rows, in Bulgarian, for the accountant.
+ *
+ * @param array<string, list<array>> $sites site name => its rows
+ * @param bool $by_site add a "Сайт" column and a paid total per site (a combined report)
+ */
+function monthly_report_csv(array $sites, bool $by_site): string
+{
     $buf = fopen('php://temp', 'r+');
     if ($buf === false) {
         throw new \RuntimeException('Failed to open temporary stream for CSV generation.');
     }
-    fputcsv($buf, ['Дата', 'Номер на поръчка', 'Вид', 'Статус на плащане', 'Сума (EUR)', 'Име на клиент'], ',', '"', '');
+    $header = ['Дата', 'Номер на поръчка', 'Вид', 'Статус на плащане', 'Сума (EUR)', 'Име на клиент'];
+    if ($by_site) $header[] = 'Сайт';
+    fputcsv($buf, $header, ',', '"', '');
 
-    foreach ($rows as $row) {
-        $date   = substr((string) $row['created_at'], 0, 10);
-        $status = monthly_report_payment_label($row);
-
-        foreach (monthly_report_order_lines($row) as $line) {
-            fputcsv($buf, [
-                $date,
-                $row['order_number'],
-                csv_text($line['label']),
-                $status,
-                number_format($line['amount'], 2, '.', ''),
-                csv_text($row['customer_name']),
-            ], ',', '"', '');
+    $any = false;
+    foreach ($sites as $site => $rows) {
+        foreach ($rows as $r) {
+            $any  = true;
+            $line = [
+                csv_text($r['date']),
+                csv_text($r['number']),
+                csv_text($r['label']),
+                csv_text($r['status']),
+                number_format((float) $r['amount'], 2, '.', ''),
+                csv_text($r['customer']),
+            ];
+            if ($by_site) $line[] = csv_text((string) $site);
+            fputcsv($buf, $line, ',', '"', '');
         }
+    }
+
+    // Totals: money actually received (paid rows), per site and overall.
+    if ($any) {
+        fputcsv($buf, [], ',', '"', '');
+        $all = [];
+        foreach ($sites as $site => $rows) {
+            $all = array_merge($all, $rows);
+            if ($by_site) {
+                fputcsv($buf, ['', '', csv_text("Общо платено — $site"), '', number_format(monthly_report_paid_total($rows), 2, '.', ''), ''], ',', '"', '');
+            }
+        }
+        fputcsv($buf, ['', '', 'Общо платено', '', number_format(monthly_report_paid_total($all), 2, '.', ''), ''], ',', '"', '');
     }
 
     rewind($buf);
@@ -188,6 +292,42 @@ function generate_monthly_orders_csv(int $year, int $month): string
     fclose($buf);
 
     return "\xEF\xBB\xBF" . $csv;
+}
+
+/**
+ * The rows of every site in a month's report: this site first, then each site
+ * that sent its month here (includes/reports/shared_report.php).
+ *
+ * @return array<string, list<array>> site name => rows
+ */
+function monthly_report_all_sites(int $year, int $month): array
+{
+    $sites = [monthly_report_site_name() => monthly_report_rows($year, $month)];
+    if (!function_exists('shared_report_parts')) {
+        require_once __DIR__ . '/shared_report.php';
+    }
+    foreach (shared_report_parts(get_pdo(), $year, $month) as $client => $part) {
+        $sites[$client] = $part['rows'];
+    }
+    return $sites;
+}
+
+/**
+ * Generate a UTF-8 BOM CSV of paid/refunded orders and card-reader sales for a
+ * given month, in Bulgarian, for the accountant. Each order is broken into
+ * accounting line rows: donations are their own line (per recipient when a site
+ * has several), including a donation added on top of a purchase in the same
+ * order, and an issued-but-unpaid invoice is marked as such. On a site other
+ * sites send their month to, their rows are in it too, with a "Сайт" column.
+ *
+ * @param int $year  Four-digit year (e.g. 2026)
+ * @param int $month Month number 1–12
+ * @return string    CSV string with UTF-8 BOM prepended (ready to output or write to file)
+ */
+function generate_monthly_orders_csv(int $year, int $month): string
+{
+    $sites = monthly_report_all_sites($year, $month);
+    return monthly_report_csv($sites, shared_report_is_home() || count($sites) > 1);
 }
 
 /**

@@ -1,7 +1,7 @@
 <?php
 require_once $_SERVER['DOCUMENT_ROOT'] . '/config.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/db.php';
-require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/reports/monthly-orders.php';
+require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/reports/shared_report.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/site_extensions.php';   // the site's own report files
 
 $page_title_admin = 'Месечен отчет';
@@ -49,7 +49,10 @@ require $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/admin-header.php';
 
 <div class="admin-content">
   <h1 class="admin-h1">Месечен отчет</h1>
-  <p style="color:#666;margin-bottom:24px;">Изтеглете таблица (CSV) за счетоводителя с платените и върнатите поръчки за избран месец. Даренията са на отделни редове — и когато са добавени към покупка, а издадените, но още неплатени фактури са отбелязани.</p>
+  <p style="color:#666;margin-bottom:24px;">Изтеглете таблица (CSV) за счетоводителя с платените и върнатите поръчки и продажбите с картов терминал (SumUp) за избран месец. Даренията са на отделни редове — и когато са добавени към покупка, а издадените, но още неплатени фактури са отбелязани.</p>
+  <?php if (shared_report_is_home()): ?>
+  <p style="color:#666;margin:-12px 0 24px;">Месецът на <?= h(implode(', ', shared_report_expected_clients())) ?> е в същата таблица, щом пристигне — той изпраща отчета си тук на 1-во число. Фактурите и удостоверенията му идват с месечния имейл.</p>
+  <?php endif; ?>
 
   <form method="post" action="/admin/monthly-report.php">
     <?= csrf_field() ?>
