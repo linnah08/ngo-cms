@@ -400,7 +400,7 @@ final class MailerSmtpTest extends TestCase
             $m = mail_build_smtp_mailer(self::cfg(), 'a@example.com', 's', 'b', 'reply@example.com', [
                 ['path' => $file, 'name' => 'Сертификат.pdf'],
             ]);
-            $this->assertArrayHasKey('reply@example.com', $m->getReplyToAddresses());
+            $this->assertContains('reply@example.com', array_column($m->getReplyToAddresses(), 0));
             $atts = $m->getAttachments();
             $this->assertCount(1, $atts);
             $this->assertSame($file, $atts[0][0]);
@@ -462,7 +462,7 @@ final class MailerSmtpTest extends TestCase
         $this->assertSame('mail.example.org', $captured->Host);
         $this->assertSame(587, $captured->Port);
         $this->assertSame('pw-routing', $captured->Password);
-        $this->assertArrayHasKey('reply@example.com', $captured->getReplyToAddresses());
+        $this->assertContains('reply@example.com', array_column($captured->getReplyToAddresses(), 0));
     }
 
     // ── Plain-language errors ───────────────────────────────────────────────────

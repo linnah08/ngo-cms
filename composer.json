@@ -1,6 +1,6 @@
 {
     "require": {
-        "phpmailer/phpmailer": "^6.9",
+        "phpmailer/phpmailer": "^7.4",
         "mpdf/mpdf": "^8.3",
         "chillerlan/php-qrcode": "^6.0"
     },
