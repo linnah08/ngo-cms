@@ -527,13 +527,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if ($action === 'update_payment') {
         $payment_status = $_POST['payment_status'] ?? '';
-        if (in_array($payment_status, ['pending','paid','refunded'])) {
+        if (in_array($payment_status, ['pending','paid','refunded'], true)) {
+            $was_paid = ($order['payment_status'] ?? '') === 'paid';
             $pdo->prepare('UPDATE orders SET payment_status=?, updated_at=NOW() WHERE id=?')
                 ->execute([$payment_status, $id]);
             $stmt = $pdo->prepare('SELECT * FROM orders WHERE id = ?');
             $stmt->execute([$id]);
             $order = $stmt->fetch();
             $success = 'Статусът на плащане е обновен.';
+
+            // Paid now (cash on delivery, bank transfer): the receipt is issued by
+            // itself. Not emailed — the admin sends it from „Документи“ if wanted.
+            if ($payment_status === 'paid' && !$was_paid) {
+                require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/documents/auto_receipt.php';
+                $receipt = order_auto_receipt($pdo, $order);
+                if ($receipt['status'] === 'issued') {
+                    $success .= ' Издадена е електронна бележка № ' . $receipt['doc']['formatted_number'] . '.';
+                } elseif ($receipt['status'] === 'failed') {
+                    $errors[] = 'Плащането е отбелязано, но електронната бележка не беше издадена: ' . $receipt['error']
+                              . '. Издайте я с бутона в „Документи“.';
+                }
+            }
         }
     }
 }

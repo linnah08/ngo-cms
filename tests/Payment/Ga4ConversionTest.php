@@ -201,7 +201,7 @@ final class Ga4ConversionTest extends TestCase
         foreach (['process_payment.php', 'process_iris_result.php'] as $f) {
             $src = (string) file_get_contents($_SERVER['DOCUMENT_ROOT'] . '/includes/payment/' . $f);
             $this->assertStringContainsString('ga4_order_paid($pdo, $order);', $src, $f);
-            $this->assertLessThan(strpos($src, 'notify_order_paid($order);', (int) strpos($src, 'ga4_order_paid(')),
+            $this->assertLessThan(strpos($src, 'order_paid_followup($pdo, $order);', (int) strpos($src, 'ga4_order_paid(')),
                                   strpos($src, 'ga4_order_paid('), "$f: reported before the emails, which may fail");
         }
     }

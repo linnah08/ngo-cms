@@ -8,7 +8,7 @@
  * recipient IBAN we registered; on FAILED emails the shopper a "try again"
  * link (the order stays open); leaves WAITING pending.
  *
- * Reuses notify_order_paid() from process_payment.php so shop/donation orders are
+ * Reuses order_paid_followup() from process_payment.php so shop/donation orders are
  * notified identically to the DSK Bank flow.
  */
 require_once __DIR__ . '/payment_errors.php';
@@ -52,7 +52,7 @@ function process_iris_result(PDO $pdo, array $order, array $status): void
             $order['payment_status'] = 'paid';
             $order['status']         = 'confirmed';
             ga4_order_paid($pdo, $order);
-            notify_order_paid($order);
+            order_paid_followup($pdo, $order);
         }
     } elseif ($state === 'FAILED') {
         // The order stays open until the unpaid-order cron cancels it — the

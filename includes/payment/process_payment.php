@@ -9,13 +9,29 @@
 require_once __DIR__ . '/unpaid_orders.php';
 require_once __DIR__ . '/payment_errors.php';
 require_once dirname(__DIR__) . '/ga4.php';
+require_once dirname(__DIR__) . '/documents/auto_receipt.php';
+
+/**
+ * Everything that follows an order turning paid online (card or IRIS): issue
+ * its receipt, then send the "payment received" emails with the receipt
+ * attached. Caller is responsible for the paid DB transition and for calling
+ * this only once per order.
+ */
+function order_paid_followup(PDO $pdo, array $order): void
+{
+    $receipt = order_auto_receipt($pdo, $order)['doc'] ?? null;
+    $sent    = notify_order_paid($order, $receipt);
+    if ($receipt && $sent) {
+        $pdo->prepare('UPDATE documents SET emailed_at = NOW() WHERE id = ?')->execute([$receipt['id']]);
+    }
+}
 
 /**
  * Send the "payment received" emails for a now-paid order.
  * Shared by the DSK Bank and IRIS Pay flows. Caller is responsible for the
  * actual paid DB transition (and for only calling this once per order).
  */
-function notify_order_paid(array $order): void
+function notify_order_paid(array $order, ?array $receipt = null): bool
 {
     if ($order['type'] === 'donation') {
         $items   = json_decode($order['items'] ?? '[]', true) ?? [];
@@ -36,6 +52,7 @@ function notify_order_paid(array $order): void
             ]),
             ['template_key' => 'donation-confirmation-customer']
         );
+        $sent = false;   // a donation has no receipt to report as sent
         send_mail(
             SITE_EMAIL,
             admin_mail_subject('Ново дарение — ' . $order['customer_name'] . ' — ' . number_format((float)$order['total_eur'], 2) . '€'),
@@ -57,12 +74,14 @@ function notify_order_paid(array $order): void
             error_log('Donation newsletter opt-in failed: ' . $e->getMessage());
         }
     } else {
-        send_order_mail(
+        // The receipt goes with the confirmation, so the customer gets one email.
+        $attachments = $receipt ? [['path' => $receipt['filepath'], 'name' => $receipt['filename']]] : [];
+        $sent = send_order_mail(
             (int)$order['id'],
             $order['customer_email'],
             render_email_subject('order-confirmation-customer', $order['lang'] ?? 'bg', ['order_number' => $order['order_number'], 'customer_name' => $order['customer_name']]),
             render_email('order-confirmation-customer', ['order' => $order]),
-            ['template_key' => 'order-confirmation-customer']
+            ['template_key' => 'order-confirmation-customer', 'attachments' => $attachments]
         );
         send_mail(
             SITE_EMAIL,
@@ -73,6 +92,7 @@ function notify_order_paid(array $order): void
             ])
         );
     }
+    return $sent;
 }
 
 /**
@@ -116,11 +136,17 @@ function process_dsk_result(PDO $pdo, array $order, string $dskOrderId, array $s
         // Paid (deposited or pre-auth approved)
         if ($order['payment_status'] !== 'paid') {
             order_reinstate_for_late_payment($pdo, $order);
-            $pdo->prepare("UPDATE orders SET payment_status = 'paid', status = 'confirmed', updated_at = NOW() WHERE id = ?")
-                ->execute([$order['id']]);
-            $order['payment_status'] = 'paid';
-            ga4_order_paid($pdo, $order);   // reported once, even if the callback and the return both get here
-            notify_order_paid($order);
+            // Conditional update + rowCount guard: the bank callback and the
+            // shopper's return can arrive together — only one of them gets to
+            // send the emails and issue the receipt.
+            $upd = $pdo->prepare("UPDATE orders SET payment_status = 'paid', status = 'confirmed', updated_at = NOW() WHERE id = ? AND payment_status <> 'paid'");
+            $upd->execute([$order['id']]);
+            if ($upd->rowCount() > 0) {
+                $order['payment_status'] = 'paid';
+                $order['status']         = 'confirmed';
+                ga4_order_paid($pdo, $order);   // reported once, even if the callback and the return both get here
+                order_paid_followup($pdo, $order);
+            }
         }
     } elseif ($orderStatus === 6 || $orderStatus === 3) {
         // Declined, or the hold was cancelled before the order was paid. The

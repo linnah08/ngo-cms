@@ -19,6 +19,7 @@ final class ProcessPaymentTest extends TestCase
 {
     private static ?PDO $pdo = null;
     private static array $order_ids = [];
+    private static ?int $receipt_seq = null;
 
     public static function setUpBeforeClass(): void
     {
@@ -26,6 +27,8 @@ final class ProcessPaymentTest extends TestCase
         require_once $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/db.php';
         require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/payment/process_payment.php';
         self::$pdo = get_pdo();
+        // Paid shop orders now issue a receipt — put the counter back afterwards
+        self::$receipt_seq = (int) self::$pdo->query("SELECT last_number FROM document_sequences WHERE type = 'receipt'")->fetchColumn();
     }
 
     protected function setUp(): void
@@ -33,12 +36,28 @@ final class ProcessPaymentTest extends TestCase
         if (!test_db_available()) {
             $this->markTestSkipped('No DB configured.');
         }
+        // Receipts are numbered from this database's own counter, never a home site's
+        $GLOBALS['_docseq_config'] = [];
+    }
+
+    protected function tearDown(): void
+    {
+        unset($GLOBALS['_docseq_config']);
     }
 
     public static function tearDownAfterClass(): void
     {
         if (!self::$pdo || empty(self::$order_ids)) return;
         $in = implode(',', array_fill(0, count(self::$order_ids), '?'));
+        $docs = self::$pdo->prepare("SELECT file_path FROM documents WHERE order_id IN ($in)");
+        $docs->execute(self::$order_ids);
+        foreach ($docs->fetchAll(PDO::FETCH_COLUMN) as $f) {
+            if ($f) @unlink($_SERVER['DOCUMENT_ROOT'] . '/' . $f);
+        }
+        self::$pdo->prepare("DELETE FROM documents WHERE order_id IN ($in)")->execute(self::$order_ids);
+        if (self::$receipt_seq !== null) {
+            self::$pdo->prepare("UPDATE document_sequences SET last_number = ? WHERE type = 'receipt'")->execute([self::$receipt_seq]);
+        }
         self::$pdo->prepare("DELETE FROM orders WHERE id IN ($in)")
                   ->execute(self::$order_ids);
     }
