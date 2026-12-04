@@ -274,13 +274,16 @@ final class ModuleSwitchesTest extends TestCase
 
     public static function newsPages(): array
     {
-        return [['novini/index.php'], ['en/news/index.php']];
+        return [['novini/index.php'], ['en/news/index.php'], ['templates/projects-page.php']];
     }
 
+    /** The donate card lives in the "Support us" band that news and project pages share. */
     #[DataProvider('newsPages')]
     public function test_news_donate_card_follows_the_switch(string $rel): void
     {
-        $src = (string) file_get_contents($_SERVER['DOCUMENT_ROOT'] . '/' . $rel);
+        $page = (string) file_get_contents($_SERVER['DOCUMENT_ROOT'] . '/' . $rel);
+        $this->assertStringContainsString("/templates/support-bridge.php'", $page);
+        $src = (string) file_get_contents($_SERVER['DOCUMENT_ROOT'] . '/templates/support-bridge.php');
         $this->assertMatchesRegularExpression(
             "/<\?php if \(feature_enabled\('donations'\)\): \?>\s*<!-- Donate -->.*?donation\/.*?<\?php endif; \?>/s",
             $src

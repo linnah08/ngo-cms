@@ -70,6 +70,13 @@ foreach (['bg' => '/novini/', 'en' => '/en/news/'] as $lang => $prefix) {
     }
 }
 
+// ── Projects → /proekti/SLUG/ and /en/projects/SLUG/ ─────────────────────
+require_once __DIR__ . '/includes/projects.php';
+foreach (projects_load() as $project) {
+    $urls[] = [$base . project_path($project, 'bg'), null];
+    $urls[] = [$base . project_path($project, 'en'), null];
+}
+
 // ── Pages created in Admin → Страници: published ones only ────────────────
 require_once __DIR__ . '/includes/created_pages.php';
 foreach (cpage_all() as $cp) {

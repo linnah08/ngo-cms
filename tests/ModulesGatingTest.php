@@ -194,9 +194,8 @@ final class ModulesGatingTest extends TestCase
     public function test_shop_links_leave_header_news_and_front_page(): void
     {
         $this->assertMatchesRegularExpression("/<\?php if \(module_enabled_with_needs\('shop'\)\): \?>\s*<li class=\"nav-cta\">/", self::src('templates/header.php'));
-        foreach (['novini/index.php', 'en/news/index.php'] as $rel) {
-            $this->assertMatchesRegularExpression("/<\?php if \(module_enabled_with_needs\('shop'\)\): \?>\s*<!-- Shop -->/", self::src($rel), $rel);
-        }
+        // The "Support us" band under news and project pages.
+        $this->assertMatchesRegularExpression("/<\?php if \(module_enabled_with_needs\('shop'\)\): \?>\s*<!-- Shop -->/", self::src('templates/support-bridge.php'));
         require_once ROOT_PATH . '/includes/home_render.php';
         $this->assertSame('shop', HOME_SECTION_MODULES['products'], 'the shop block on the front page');
     }

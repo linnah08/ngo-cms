@@ -27,6 +27,8 @@ $rewrites = [
     '#^/en/news/[^/]+/?$#' => '/en/news/index.php',
     '#^/magazin/[^/]+/?$#' => '/magazin/index.php',
     '#^/en/shop/[^/]+/?$#' => '/magazin/index.php',
+    '#^/proekti/[^/]+/?$#'     => '/proekti/index.php',
+    '#^/en/projects/[^/]+/?$#' => '/en/projects/index.php',
     '#^/sabitiya/[^/]+/?$#'  => '/sabitiya/index.php',
     '#^/en/events/[^/]+/?$#' => '/en/events/index.php',
 ];

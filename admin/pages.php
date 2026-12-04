@@ -3,6 +3,7 @@ require_once $_SERVER['DOCUMENT_ROOT'] . '/config.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/settings.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/translator.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/pages_admin.php';
+require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/projects.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/images.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/created_pages.php';   // CPAGE_ABOUT_ID: За нас is edited in page-edit.php
 $active_nav = 'pages';
@@ -211,10 +212,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             'title_en' => trim($_POST['proj_title_en'] ?? ''),
             'text'     => trim($_POST['proj_text']     ?? ''),
             'text_en'  => trim($_POST['proj_text_en']  ?? ''),
+            // Optional short summary for the card on /proekti/; empty = the start of the text.
+            'excerpt'    => mb_substr(trim(strip_tags($_POST['proj_excerpt']    ?? '')), 0, 300),
+            'excerpt_en' => mb_substr(trim(strip_tags($_POST['proj_excerpt_en'] ?? '')), 0, 300),
             'images'   => $images,
         ];
 
-        $pages['projects'] = pages_list_upsert($pages['projects'] ?? [], $_POST['proj_index'] ?? 'new', $project);
+        $proj_idx = $_POST['proj_index'] ?? 'new';
+        $proj_idx = $proj_idx === 'new' ? 'new' : (int) $proj_idx;
+        $pages['projects'] = projects_save_entry($pages['projects'] ?? [], $proj_idx, $project);
         save_json(CONTENT_PATH . '/pages.json', $pages);
         header('Location: /admin/pages.php?page=projects&saved=1&_asclear=page:project:' . (int)($_POST['proj_index'] ?? 0));
         exit;
@@ -1062,6 +1068,7 @@ if ($edit_idx !== null):
   }
   unset($_p2);
   usort($projects, fn($a, $b) => (int)$a['order'] - (int)$b['order']);
+  $projects = projects_with_slugs($projects);
 
   $is_new  = ($edit_idx === 'new');
   $project = $is_new ? ['title'=>'','title_en'=>'','text'=>'','text_en'=>'','images'=>[]] : ($projects[(int)$edit_idx] ?? null);
@@ -1072,6 +1079,9 @@ if ($edit_idx !== null):
   <div>
     <a href="/admin/pages.php?page=projects" style="color:var(--text-muted);font-size:0.9rem;display:block;margin-bottom:.25rem;">← Назад към проекти</a>
     <h1 style="margin:0;"><?= $is_new ? 'Нов проект' : h($project['title']) ?></h1>
+    <?php if (!$is_new): ?>
+      <a href="<?= h(project_path($project, 'bg')) ?>" target="_blank" rel="noopener" style="font-size:.85rem;">Виж страницата на проекта<span class="sr-only"> (отваря се в нов раздел)</span> ↗</a>
+    <?php endif; ?>
   </div>
   <button type="submit" form="projectEditForm" class="btn btn--primary">Запази</button>
 </div>
@@ -1113,6 +1123,19 @@ if ($edit_idx !== null):
                 style="font-size:.75rem;padding:.2rem .5rem;">✦ Translate</button><?php endif; ?>
       </div>
       <textarea id="projTextEn" name="proj_text_en" rows="8"><?= h($project['text_en'] ?? '') ?></textarea>
+    </div>
+    <div class="form-group">
+      <label for="projExcerptBg">Кратко описание за списъка с проекти <?= $lbl_bg_badge ?></label>
+      <input type="text" id="projExcerptBg" name="proj_excerpt" maxlength="300"
+             aria-describedby="projExcerptHelp"
+             value="<?= h($project['excerpt'] ?? '') ?>">
+      <small id="projExcerptHelp" style="color:var(--text-muted);display:block;margin-top:.25rem;">По желание. Показва се под заглавието в списъка. Ако е празно, се показва началото на текста.</small>
+    </div>
+    <div class="form-group">
+      <label for="projExcerptEn">Short summary for the projects list <?= $lbl_en_badge ?></label>
+      <input type="text" id="projExcerptEn" name="proj_excerpt_en" maxlength="300"
+             data-translate-from="proj_excerpt"
+             value="<?= h($project['excerpt_en'] ?? '') ?>">
     </div>
   </div>
 

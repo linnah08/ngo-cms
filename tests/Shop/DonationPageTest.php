@@ -89,15 +89,15 @@ final class DonationPageTest extends TestCase
     {
         $this->assertSame('/donation/', donation_path('form', 'bg'));
         $this->assertSame('/en/donation/', donation_path('form', 'en'));
-        $this->assertStringContainsString('href="/donation/" class="btn btn--primary"', self::src('novini/index.php'));
-        $this->assertStringContainsString('href="/en/donation/" class="btn btn--primary"', self::src('en/news/index.php'));
+        // The "Support us" band under news and project pages.
+        $this->assertStringContainsString("href=\"<?= \$_sb_en ? '/en/donation/' : '/donation/' ?>\" class=\"btn btn--primary\"", self::src('templates/support-bridge.php'));
 
         $seed = home_seed([], [], []);
         $cta  = array_values(array_filter($seed['sections'], fn ($s) => $s['type'] === 'cta'))[0];
         $this->assertSame('/donation/', $cta['fields']['btn1_url']['bg']);
         $this->assertSame('/en/donation/', $cta['fields']['btn1_url']['en']);
 
-        foreach (['novini/index.php', 'en/news/index.php', 'includes/home.php', 'kak-da-pomogna/index.php', 'en/how-to-help/index.php'] as $rel) {
+        foreach (['novini/index.php', 'en/news/index.php', 'templates/support-bridge.php', 'includes/home.php', 'kak-da-pomogna/index.php', 'en/how-to-help/index.php'] as $rel) {
             $this->assertStringNotContainsString('#donation', self::src($rel), "$rel still links to the shop's old donation anchor");
         }
     }
