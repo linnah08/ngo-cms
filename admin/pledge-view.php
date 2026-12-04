@@ -126,6 +126,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     // ── Email the supporter ("Имейл до клиента") ─────────────────────────────
     if ($action === 'send_customer_email') {
         $_post_str = fn(string $k): string => is_string($_POST[$k] ?? null) ? $_POST[$k] : '';
+        $_email_opts = order_email_post_opts($_POST);
         // The email is kept in the order's history, so it needs the order row. A paid
         // pledge always has one (or gets it now); an unpaid one has nothing to attach to.
         $email_order_id = $order ? (int)$order['id']
@@ -134,14 +135,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $errors[] = 'Имейл до поддръжника може да се изпрати оттук, след като плащането му бъде получено.';
         } else {
             $sent = order_email_send($pdo, $email_order_id, $email_order_for($pledge, $order),
-                $_post_str('email_subject'), $_post_str('email_body'), $_post_str('email_preset'));
+                $_post_str('email_subject'), $_post_str('email_body'), $_post_str('email_preset'), null, $_email_opts);
             if ($sent['ok']) {
                 header('Location: /admin/pledge-view.php?id=' . $id . '&email_sent=1#email-history');
                 exit;
             }
             $errors[] = $sent['error'];
         }
-        $email_draft = ['preset' => $_post_str('email_preset'), 'subject' => $_post_str('email_subject'), 'body' => $_post_str('email_body')];
+        $email_draft = ['preset' => $_post_str('email_preset'), 'subject' => $_post_str('email_subject'), 'body' => $_post_str('email_body')]
+                     + ['docs' => $_email_opts['doc_ids'], 'new_email' => $_email_opts['new_email']];
     }
 
     // ── Delete an unsigned cert (to generate it again with a new number) ──────
@@ -418,6 +420,7 @@ require $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/pledge-shipping-card.php';
 <?php
 $oec_order = $email_order_for($pledge, $order);
 $oec_draft = $email_draft;
+$oec_order_id = (int)($order['id'] ?? 0);
 require $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/order-email-composer.php';
 
 $_oeh = $pdo->prepare("SELECT id FROM orders WHERE order_number = ? AND type = 'pledge'");

@@ -651,6 +651,7 @@ function order_email_kind_label(?string $key): string
         'admin-product-unavailable'         => 'Продукт не е наличен',
         'admin-order-delayed'               => 'Забавяне на поръчката',
         'admin-need-info'                   => 'Нужна е информация',
+        'invoice-customer'                  => 'Фактура',
     ];
     if ($key === null || $key === '') return 'Ръчно съобщение';
     return $labels[$key] ?? 'Имейл';

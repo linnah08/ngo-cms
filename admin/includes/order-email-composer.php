@@ -7,13 +7,18 @@
  *
  * Expects:
  *   $oec_order  array  order-shaped row (customer_name, customer_email, order_number, type, lang, …)
- *   $oec_draft  array  optional ['preset','subject','body'] — the admin's text after a failed send,
- *                      so nothing they wrote is lost
+ *   $oec_order_id int  the orders.id whose documents can be attached (0 = none yet)
+ *   $oec_draft  array  optional ['preset','subject','body','docs','new_email'] — the admin's input
+ *                      after a failed send, so nothing they wrote or ticked is lost
  * The page must load TinyMCE in $page_head_extra and handle POST action=send_customer_email
  * with order_email_send() (includes/order_email_composer.php).
  */
-$oec_choices   = order_email_choices($oec_order);
+$oec_docs      = order_email_documents(get_pdo(), (int)($oec_order_id ?? 0));
+$oec_choices   = order_email_choices($oec_order, $oec_docs);
 $oec_draft     = $oec_draft ?? [];
+// Every document starts ticked; after a failed send, the admin's own ticks are kept.
+$oec_ticked    = isset($oec_draft['docs']) ? array_map('intval', (array)$oec_draft['docs'])
+                                           : array_column(array_filter($oec_docs, fn($d) => $d['available']), 'id');
 $oec_lang      = order_email_lang($oec_order);
 $oec_recipient = (string)($oec_order['customer_email'] ?? '');
 $oec_has_email = filter_var($oec_recipient, FILTER_VALIDATE_EMAIL) !== false;
@@ -26,16 +31,27 @@ $oec_label = 'font-size:.875rem;font-weight:600;display:block;margin-bottom:.35r
 ?>
 <div class="admin-card" id="customer-email" style="padding:1.5rem;margin-bottom:1.5rem;border:1px solid var(--border);border-radius:var(--radius-lg);">
   <h3 style="margin-top:0;font-size:1rem;">Имейл до клиента</h3>
-  <?php if (!$oec_has_email): ?>
-    <p style="font-size:.85rem;margin:.25rem 0 0;">Няма валиден имейл адрес на клиента, затова не може да му се пише оттук.</p>
-  <?php else: ?>
+  <?php if ($oec_has_email): ?>
   <p style="font-size:.8rem;color:var(--text-muted);margin:.25rem 0 1rem;">
     До <strong><?= h($oec_recipient) ?></strong> · на <?= $oec_lang === 'en' ? 'английски' : 'български' ?>.
     Отговорът на клиента ще дойде в пощата на сайта.
   </p>
+  <?php endif; ?>
   <form method="POST" id="customerEmailForm" novalidate>
     <?= csrf_field() ?>
     <input type="hidden" name="action" value="send_customer_email">
+
+    <?php if (!$oec_has_email): ?>
+    <div style="margin-bottom:.75rem;">
+      <label for="customerEmailNew" style="<?= $oec_label ?>">Имейл на клиента <span aria-hidden="true">*</span><span style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;"> (задължително)</span></label>
+      <input type="email" id="customerEmailNew" name="customer_email_new" maxlength="150" required aria-required="true"
+             autocomplete="off" aria-describedby="customerEmailNewHelp"
+             value="<?= h($oec_draft['new_email'] ?? '') ?>" style="<?= $oec_input ?>">
+      <p id="customerEmailNewHelp" style="font-size:.75rem;color:var(--text-muted);margin:.3rem 0 0;">
+        Поръчката няма имейл адрес. Адресът, който въведете, ще се запази в поръчката.
+      </p>
+    </div>
+    <?php endif; ?>
 
     <div style="margin-bottom:.75rem;">
       <label for="emailPreset" style="<?= $oec_label ?>">Готов шаблон</label>
@@ -63,6 +79,26 @@ $oec_label = 'font-size:.875rem;font-weight:600;display:block;margin-bottom:.35r
                 style="<?= $oec_input ?>resize:vertical;"><?= h($oec_draft['body'] ?? '') ?></textarea>
     </div>
 
+    <?php if ($oec_docs): ?>
+    <fieldset style="border:1px solid var(--border);border-radius:6px;padding:.6rem .85rem .4rem;margin:0 0 .75rem;">
+      <legend style="font-size:.875rem;font-weight:600;padding:0 .3rem;">Прикачени документи</legend>
+      <?php foreach ($oec_docs as $d): $cb_id = 'attachDoc' . (int)$d['id']; ?>
+        <div style="display:flex;align-items:flex-start;gap:.5rem;min-height:44px;padding:.15rem 0;">
+          <input type="checkbox" id="<?= $cb_id ?>" name="attach_docs[]" value="<?= (int)$d['id'] ?>"
+                 style="width:20px;height:20px;margin:.15rem 0 0;flex-shrink:0;"
+                 <?= $d['available'] ? (in_array((int)$d['id'], $oec_ticked, true) ? 'checked' : '') : 'disabled' ?>
+                 <?= $d['available'] ? '' : 'aria-describedby="' . $cb_id . 'Note"' ?>>
+          <label for="<?= $cb_id ?>" style="font-size:.875rem;font-weight:400;text-transform:none;letter-spacing:normal;margin:0;<?= $d['available'] ? '' : 'color:var(--text-muted);' ?>">
+            <?= h($d['label']) ?> № <?= h($d['formatted_number']) ?><?= $d['date'] !== '' ? ' · ' . h($d['date']) : '' ?>
+            <?php if (!$d['available']): ?>
+              <span id="<?= $cb_id ?>Note" style="display:block;font-size:.8rem;color:#8a1c12;">⚠ <?= h($d['note']) ?></span>
+            <?php endif; ?>
+          </label>
+        </div>
+      <?php endforeach; ?>
+    </fieldset>
+    <?php endif; ?>
+
     <div id="customerEmailError" role="alert"
          style="display:none;background:#fdecea;border:1px solid #b42318;color:#8a1c12;border-radius:6px;padding:.6rem .75rem;margin-bottom:.75rem;font-size:.85rem;"></div>
 
@@ -80,6 +116,7 @@ $oec_label = 'font-size:.875rem;font-weight:600;display:block;margin-bottom:.35r
     var subject = document.getElementById('emailSubject');
     var bodyTa  = document.getElementById('adminEmailBody');
     var errBox  = document.getElementById('customerEmailError');
+    var newEmail = document.getElementById('customerEmailNew');
     var lastPreset = select.value;
     var lastFilled = { subject: subject.value, body: bodyTa.value };
 
@@ -125,6 +162,10 @@ $oec_label = 'font-size:.875rem;font-weight:600;display:block;margin-bottom:.35r
     form.addEventListener('submit', function (e) {
       e.preventDefault();
       if (window.tinymce) tinymce.triggerSave();
+      if (newEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(newEmail.value.trim())) {
+        showError(newEmail.value.trim() ? 'Въведете валиден имейл адрес на клиента.' : 'Въведете имейла на клиента.', newEmail);
+        return;
+      }
       if (!subject.value.trim()) { showError('Въведете тема на имейла.', subject); return; }
       if (visibleText(bodyTa.value) === '' && bodyTa.value.indexOf('<img') === -1) {
         var ed = editor();
@@ -133,11 +174,13 @@ $oec_label = 'font-size:.875rem;font-weight:600;display:block;margin-bottom:.35r
         return;
       }
       showError('');
-      window._adminConfirm('Да се изпрати ли имейлът до ' + recipient + '?', 'Изпрати').then(function (ok) {
+      var to = newEmail ? newEmail.value.trim() : recipient;
+      var n  = form.querySelectorAll('input[name="attach_docs[]"]:checked').length;
+      var withDocs = n === 0 ? '' : (n === 1 ? ' с 1 прикачен документ' : ' с ' + n + ' прикачени документа');
+      window._adminConfirm('Да се изпрати ли имейлът до ' + to + withDocs + '?', 'Изпрати').then(function (ok) {
         if (ok) form.submit();
       });
     });
   })();
   </script>
-  <?php endif; ?>
 </div>

@@ -24,6 +24,87 @@ const ORDER_EMAIL_BLANK = 'blank';
  */
 const ORDER_EMAIL_PAYMENT_FAILED = 'payment-failed';
 
+/**
+ * Documents the admin can attach to the email, with the label shown next to the
+ * checkbox and the start of the attachment's file name. Receipts are left out on
+ * purpose; a donation certificate is offered only once it is signed.
+ */
+const ORDER_EMAIL_DOC_TYPES = [
+    'invoice'       => ['label' => 'Фактура',               'file' => 'invoice'],
+    'credit_note'   => ['label' => 'Кредитно известие',     'file' => 'credit-note'],
+    'donation_cert' => ['label' => 'Сертификат за дарение', 'file' => 'certificate'],
+];
+
+/** Note on a ready-made message that needs a document the order doesn't have yet. */
+const ORDER_EMAIL_DOC_NOTES = [
+    'invoice' => 'само след издадена фактура',
+];
+
+/**
+ * The order's documents that can go with the email, oldest first. A document
+ * whose PDF is missing on the server is listed with available=false and a note,
+ * so the admin sees why it can't be ticked.
+ *
+ * @return list<array{id:int,type:string,label:string,formatted_number:string,date:string,path:string,name:string,available:bool,note:string}>
+ */
+function order_email_documents(PDO $pdo, int $order_id, ?string $root = null): array
+{
+    if ($order_id <= 0) return [];
+    $root ??= (string)($_SERVER['DOCUMENT_ROOT'] ?? '');
+    $types = array_keys(ORDER_EMAIL_DOC_TYPES);
+    $sql   = (
+        'SELECT id, type, formatted_number, file_path, generated_at, signed_at FROM documents
+          WHERE order_id = ? AND type IN (' . implode(',', array_fill(0, count($types), '?')) . ')
+          ORDER BY generated_at, id'
+    );
+    try {
+        $stmt = $pdo->prepare($sql);
+        $stmt->execute(array_merge([$order_id], $types));
+        $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+    } catch (PDOException $e) {
+        error_log('order_email_documents order=' . $order_id . ': ' . $e->getMessage());
+        return [];
+    }
+
+    $docs = [];
+    foreach ($rows as $row) {
+        if ($row['type'] === 'donation_cert' && empty($row['signed_at'])) continue;
+        $meta = ORDER_EMAIL_DOC_TYPES[$row['type']];
+        $no   = (string)$row['formatted_number'];
+        $rel  = ltrim((string)$row['file_path'], '/');
+        $path = rtrim($root, '/') . '/' . $rel;
+        // nosemgrep: tainted-filename — file_path comes from DB rows the server wrote; existence check only
+        $ok   = $rel !== '' && !str_contains($rel, '..') && is_file($path);
+        $time = strtotime((string)$row['generated_at']);
+        $docs[] = [
+            'id'               => (int)$row['id'],
+            'type'             => $row['type'],
+            'label'            => $meta['label'],
+            'formatted_number' => $no,
+            'date'             => $time ? date('d.m.Y', $time) : '',
+            'path'             => $path,
+            'name'             => $meta['file'] . '-' . preg_replace('/[^A-Za-z0-9_-]/', '', $no) . '.pdf',
+            'available'        => $ok,
+            'note'             => $ok ? '' : 'файлът липсва — генерирайте го отново',
+        ];
+    }
+    return $docs;
+}
+
+/**
+ * The attachment and typed-address fields of the composer form, read safely from $_POST.
+ *
+ * @return array{doc_ids:list<int>,new_email:string}
+ */
+function order_email_post_opts(array $post): array
+{
+    $ids = is_array($post['attach_docs'] ?? null) ? $post['attach_docs'] : [];
+    $ids = array_values(array_unique(array_filter(array_map(
+        static fn($v) => is_scalar($v) ? (int)$v : 0, $ids), static fn(int $v) => $v > 0)));
+    $email = is_string($post['customer_email_new'] ?? null) ? trim($post['customer_email_new']) : '';
+    return ['doc_ids' => $ids, 'new_email' => mb_substr($email, 0, 150)];
+}
+
 /** Language the buyer gets their email in. */
 function order_email_lang(array $order): string
 {
@@ -39,8 +120,12 @@ function order_email_lang(array $order): string
  *
  * @return array<string,array{label:string,available:bool,note:string,subject:string,body:string}>
  */
-function order_email_choices(array $order): array
+function order_email_choices(array $order, array $docs = []): array
 {
+    $doc_ready = [];
+    foreach ($docs as $d) {
+        if (!empty($d['available'])) $doc_ready[$d['type']] = true;
+    }
     $lang = order_email_lang($order);
     $type = (string)($order['type'] ?? '');
     $vars = email_tpl_order_vars($order);
@@ -58,6 +143,14 @@ function order_email_choices(array $order): array
         if ($button && !$pays_online) continue;
         if ($button && !$can_retry) {
             $choices[$key] = ['label' => $meta['label']] + $unpayable;
+            continue;
+        }
+        // A message that sends a document is offered once that document is issued.
+        $needs = $meta['needs_doc'] ?? '';
+        if ($needs !== '' && empty($doc_ready[$needs])) {
+            $choices[$key] = ['label' => $meta['label'], 'available' => false,
+                              'note' => ORDER_EMAIL_DOC_NOTES[$needs] ?? 'само след издаден документ',
+                              'subject' => '', 'body' => ''];
             continue;
         }
         $t = email_tpl_get($key, $lang, $vars);
@@ -111,9 +204,15 @@ function order_email_choices(array $order): array
  *
  * @param callable|null $mailer fn(int $order_id, string $to, string $subject, string $html, array $opts): bool
  *                              — defaults to send_order_mail()
+ * @param array{doc_ids?:array,new_email?:string,root?:?string} $opts
+ *        doc_ids   — documents to attach (order_email_documents() ids). Any id that is not one
+ *                    of this order's available documents refuses the whole send.
+ *        new_email — the address the admin typed for an order that has none; it is saved on
+ *                    the order. Ignored when the order already has a valid address.
+ *        root      — site root the document paths are relative to (tests).
  * @return array{ok:bool,error:string,recipient:string,template_key:string}
  */
-function order_email_send(PDO $pdo, int $order_id, array $order, string $subject, string $body, string $preset, ?callable $mailer = null): array
+function order_email_send(PDO $pdo, int $order_id, array $order, string $subject, string $body, string $preset, ?callable $mailer = null, array $opts = []): array
 {
     $recipient = trim((string)($order['customer_email'] ?? ''));
     $subject   = trim(str_replace(["\r", "\n"], ' ', $subject));
@@ -123,8 +222,16 @@ function order_email_send(PDO $pdo, int $order_id, array $order, string $subject
     if ($order_id <= 0) {
         return $fail('Поръчката не е намерена.');
     }
+    $new_email = '';
     if (!filter_var($recipient, FILTER_VALIDATE_EMAIL)) {
-        return $fail('Поръчката няма валиден имейл адрес, затова не може да се изпрати имейл.');
+        $typed = trim((string)($opts['new_email'] ?? ''));
+        if ($typed === '') {
+            return $fail('Поръчката няма имейл адрес. Въведете имейла на клиента.');
+        }
+        if (!filter_var($typed, FILTER_VALIDATE_EMAIL) || mb_strlen($typed) > 150) {
+            return $fail('Въведете валиден имейл адрес на клиента.');
+        }
+        $recipient = $new_email = $typed;
     }
     if ($subject === '') {
         return $fail('Въведете тема на имейла.');
@@ -135,7 +242,31 @@ function order_email_send(PDO $pdo, int $order_id, array $order, string $subject
         return $fail('Въведете съобщение.');
     }
 
-    $choices = order_email_choices($order);
+    // Documents to attach: only this order's own, sendable documents — never trust the posted ids.
+    $docs     = order_email_documents($pdo, $order_id, $opts['root'] ?? null);
+    $docs_by  = array_column($docs, null, 'id');
+    $attach   = [];
+    $attached = [];
+    foreach (array_unique(array_map('intval', (array)($opts['doc_ids'] ?? []))) as $doc_id) {
+        $d = $docs_by[$doc_id] ?? null;
+        if ($d === null) {
+            return $fail('Един от избраните документи не може да бъде изпратен. Презаредете страницата и опитайте отново.');
+        }
+        if (!$d['available']) {
+            return $fail($d['label'] . ' № ' . $d['formatted_number'] . ': файлът липсва — генерирайте го отново и тогава изпратете имейла.');
+        }
+        $attach[]   = ['path' => $d['path'], 'name' => $d['name']];
+        $attached[] = $doc_id;
+    }
+
+    // An address typed for an order that had none is kept on the order from now on.
+    if ($new_email !== '') {
+        $pdo->prepare("UPDATE orders SET customer_email = ?, updated_at = ? WHERE id = ? AND (customer_email IS NULL OR customer_email = '' OR customer_email NOT LIKE '%@%')")
+            ->execute([$new_email, date('Y-m-d H:i:s'), $order_id]);
+        $order['customer_email'] = $new_email;
+    }
+
+    $choices = order_email_choices($order, $docs);
     if (!isset($choices[$preset]) || !$choices[$preset]['available']) {
         $preset = '';
     }
@@ -146,7 +277,13 @@ function order_email_send(PDO $pdo, int $order_id, array $order, string $subject
     $ok = (bool)$mailer($order_id, $recipient, mb_substr($subject, 0, 255), $html, [
         'template_key' => $template_key,
         'reply_to'     => defined('SITE_EMAIL') ? SITE_EMAIL : '',
+        'attachments'  => $attach,
     ]);
+
+    if ($ok && $attached) {
+        $pdo->prepare('UPDATE documents SET emailed_at = ? WHERE order_id = ? AND id IN (' . implode(',', array_fill(0, count($attached), '?')) . ')')
+            ->execute(array_merge([date('Y-m-d H:i:s'), $order_id], $attached));
+    }
 
     if ($ok && order_email_asks_to_pay($template_key)) {
         // Counts as the "payment didn't go through" email — the cron won't send another.

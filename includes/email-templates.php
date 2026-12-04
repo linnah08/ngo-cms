@@ -233,6 +233,17 @@ function _email_tpl_defaults(): array {
             'outro_en'   => '<p>We will write to you as soon as it ships. Thank you for your patience!</p>',
         ],
 
+        'invoice-customer' => [
+            'subject_bg' => 'Фактура за {{order_number}}',
+            'intro_bg'   => '<p>Здравейте, {{customer_name}},</p>'
+                          . '<p>Изпращаме ви фактурата за <strong>{{order_number}}</strong> — ще я намерите прикачена към този имейл.</p>',
+            'outro_bg'   => '<p>Ако нещо във фактурата трябва да бъде поправено, просто отговорете на този имейл. Благодарим ви!</p>',
+            'subject_en' => 'Invoice for {{order_number}}',
+            'intro_en'   => '<p>Hello {{customer_name}},</p>'
+                          . '<p>Please find attached the invoice for <strong>{{order_number}}</strong>.</p>',
+            'outro_en'   => '<p>If anything on the invoice needs correcting, just reply to this email. Thank you!</p>',
+        ],
+
         'admin-need-info' => [
             'subject_bg' => 'Нужна ни е информация за {{order_number}}',
             'intro_bg'   => '<p>Здравейте, {{customer_name}},</p>'
@@ -371,7 +382,10 @@ function email_tpl_subject(string $key, string $lang = 'bg', array $vars = []): 
  * button, is offered only while the order can still be paid online, and counts
  * as the "payment didn't go through" email (the cron won't send its own).
  *
- * @return array<string,array{label:string,vars:string[],types:string[],retry_button?:bool}>
+ * needs_doc: the message sends that document (attached by the admin), so it is offered
+ * only once the order has it.
+ *
+ * @return array<string,array{label:string,vars:string[],types:string[],retry_button?:bool,needs_doc?:string}>
  */
 function admin_message_presets(): array {
     return [
@@ -390,6 +404,12 @@ function admin_message_presets(): array {
             'label' => 'Поръчка: Забавяне',
             'vars'  => ['{{customer_name}}', '{{order_number}}'],
             'types' => ['physical'],
+        ],
+        'invoice-customer' => [
+            'label'     => 'Изпращане на фактура',
+            'vars'      => ['{{customer_name}}', '{{order_number}}'],
+            'types'     => ['physical'],
+            'needs_doc' => 'invoice',
         ],
         'admin-need-info' => [
             'label' => 'Нужна е информация от клиента',

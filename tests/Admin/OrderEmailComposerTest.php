@@ -85,6 +85,8 @@ final class OrderEmailComposerTest extends TestCase
         $this->assertSame(ORDER_EMAIL_BLANK, array_key_last($bg), 'The blank choice comes last');
 
         foreach ($bg as $key => $c) {
+            // A message that sends a document waits for it (OrderEmailDocumentsTest).
+            if (!empty(admin_message_presets()[$key]['needs_doc'])) continue;
             $this->assertTrue($c['available'], $key);
             $this->assertStringNotContainsString('{{', $c['subject'] . $c['body'], "$key left a placeholder");
         }
