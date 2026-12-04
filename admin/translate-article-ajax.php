@@ -14,7 +14,7 @@ require_once $_SERVER['DOCUMENT_ROOT'] . '/config.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/settings.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/translator.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/articles.php';
-admin_require_admin();
+admin_require_editorial();   // the same people as the article list that calls it: admin or author
 module_ajax_guard('ai_helpers');
 
 header('Content-Type: application/json; charset=UTF-8');

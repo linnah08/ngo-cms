@@ -14,7 +14,7 @@
 require_once $_SERVER['DOCUMENT_ROOT'] . '/config.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/settings.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/translator.php';
-admin_require_admin();
+admin_require_login();   // every editor with an EN field has the Translate button, whatever the role
 module_ajax_guard('ai_helpers');
 
 header('Content-Type: application/json; charset=UTF-8');
