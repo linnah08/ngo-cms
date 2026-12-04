@@ -4,13 +4,35 @@ if (!defined('DB_HOST')) {
     require_once $_db_root . '/db.config.php';
 }
 
+/**
+ * The site's database connection. Same as PDO, except that a transaction ending
+ * tells shared stock (includes/shared_stock.php), so a stock move the home site
+ * made for a sale that is then rolled back is undone there too.
+ */
+class SitePDO extends PDO
+{
+    public function commit(): bool
+    {
+        $ok = parent::commit();
+        if (function_exists('shared_stock_transaction_ended')) shared_stock_transaction_ended(true);
+        return $ok;
+    }
+
+    public function rollBack(): bool
+    {
+        $ok = parent::rollBack();
+        if (function_exists('shared_stock_transaction_ended')) shared_stock_transaction_ended(false);
+        return $ok;
+    }
+}
+
 function get_pdo(): PDO
 {
     static $pdo = null;
     if ($pdo !== null) return $pdo;
 
     $dsn = 'mysql:host=' . DB_HOST . ';dbname=' . DB_NAME . ';charset=utf8mb4';
-    $pdo = new PDO($dsn, DB_USER, DB_PASS, [
+    $pdo = new SitePDO($dsn, DB_USER, DB_PASS, [
         PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION,
         PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
         PDO::ATTR_EMULATE_PREPARES   => false,

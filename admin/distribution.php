@@ -548,8 +548,8 @@ $box = 'background:#fff;border:1px solid var(--border);border-radius:var(--radiu
 <?php
   $ov_n        = fn(int $v): string => number_format($v, 0, ',', ' ');
   $ov_writeoff = array_sum(array_map(fn($o) => (int) ($o['total']['to_writeoff'] ?? 0), $overview)) > 0;
-  // The SumUp column shows once any item was sold through a card reader, or when the other site's sales couldn't be read.
-  $ov_sumup    = $sumup['home_error'] || array_sum(array_map(fn($o) => (int) ($o['total']['sold_sumup'] ?? 0), $overview)) > 0;
+  // The SumUp column shows once any item was sold through a card reader.
+  $ov_sumup    = array_sum(array_map(fn($o) => (int) ($o['total']['sold_sumup'] ?? 0), $overview)) > 0;
   $ov_cell     = 'text-align:right;font-variant-numeric:tabular-nums;';
   $ov_rowhead  = 'text-align:left;font-weight:600;text-transform:none;letter-spacing:normal;font-size:.95rem;color:var(--text);background:transparent;';
   /** One row of numbers; $s is an item or a product total. */
@@ -590,12 +590,6 @@ $box = 'background:#fff;border:1px solid var(--border);border-radius:var(--radiu
     <?php if ($ov_sumup): ?>„SumUp“ е колко от продадените са платени с карта на терминала SumUp — те вече са вътре в „Продадени“.
     Продажба, която чака да изберете продукта в страницата SumUp, се брои, след като го изберете.<?php endif; ?>
   </p>
-  <?php if ($sumup['home_error']): ?>
-  <p role="status" style="margin:0 0 1rem;padding:.6rem .85rem;border-left:4px solid #b45309;background:#fff7ed;color:#7c2d12;max-width:75ch;">
-    <strong>Внимание:</strong> не успяхме да прочетем продажбите със SumUp на <?= h(shared_stock_config()['name'] ?: 'другия сайт') ?>,
-    затова колоната „SumUp“ показва само продажбите, записани тук. Опитайте отново по-късно.
-  </p>
-  <?php endif; ?>
   <div class="admin-table-wrap" style="max-height:none;">
     <table class="admin-table" style="font-variant-numeric:tabular-nums;">
       <caption style="position:absolute;left:-9999px;">Произведени, продадени<?= $ov_sumup ? ' (от тях със SumUp)' : '' ?>, подарени и налични бройки по продукти</caption>

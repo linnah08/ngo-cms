@@ -227,10 +227,14 @@ function sumup_name_map(PDO $pdo): array
 /**
  * Move stock by $delta. A sale at the stall really happened, so the shop's
  * count never goes below zero for it (if it would, the count was already off).
+ *
+ * $ref names the sale line — "sumup:<transaction id>:<line>", or "sumup-refund:…"
+ * for its refund. For an item another site keeps (shared stock), that site moves
+ * the same ref only once, and counts it in its SumUp column.
  */
-function sumup_stock_move(PDO $pdo, int $product_id, ?int $variant_id, int $delta): void
+function sumup_stock_move(PDO $pdo, int $product_id, ?int $variant_id, int $delta, string $ref = ''): void
 {
-    stock_move($pdo, $product_id, $variant_id, $delta, 'floor');
+    stock_move($pdo, $product_id, $variant_id, $delta, 'floor', 'sumup', $ref);
 }
 
 /** Does any line still wait for the admin? A sale with no lines at all does. */
@@ -306,6 +310,8 @@ function sumup_sync(PDO $pdo, ?callable $get = null, ?int $now = null): array
     if ($query !== null && $last !== null) $until = $last;
     setting_set('sumup_history_until', (string) $until);
     setting_set('sumup_last_sync', json_encode($sum + ['at' => $now]));
+    // Items another site keeps: its SumUp column also needs the sales taken before it kept a ledger.
+    shared_stock_send_sumup_history($pdo);
     return $sum;
 }
 
@@ -361,9 +367,9 @@ function sumup_sync_one(PDO $pdo, callable $get, string $base, array $tx, array 
 
         // Refunded before we ever saw it: nothing left the shelf for good.
         if (!$refunded) {
-            foreach ($lines as &$l) {
+            foreach ($lines as $i => &$l) {
                 if ($l['product_id'] === null) continue;
-                sumup_stock_move($pdo, $l['product_id'], $l['variant_id'], -$l['quantity']);
+                sumup_stock_move($pdo, $l['product_id'], $l['variant_id'], -$l['quantity'], "sumup:$id:$i");
                 $l['done'] = true;
                 $sum['items_out'] += $l['quantity'];
             }
@@ -406,11 +412,13 @@ function sumup_refund_sale(PDO $pdo, int $sale_id): int
         $claim = $pdo->prepare('UPDATE sumup_sales SET refunded_at = NOW(), needs_attention = 0 WHERE id = ? AND refunded_at IS NULL');
         $claim->execute([$sale_id]);
         if ($claim->rowCount() === 0) { $pdo->rollBack(); return 0; }
-        $stmt = $pdo->prepare('SELECT `lines` FROM sumup_sales WHERE id = ?');
+        $stmt = $pdo->prepare('SELECT transaction_id, `lines` FROM sumup_sales WHERE id = ?');
         $stmt->execute([$sale_id]);
-        foreach ((array) json_decode((string) $stmt->fetchColumn(), true) as $l) {
+        $sale = $stmt->fetch(PDO::FETCH_ASSOC);
+        foreach ((array) json_decode((string) $sale['lines'], true) as $i => $l) {
             if (empty($l['done']) || empty($l['product_id'])) continue;
-            sumup_stock_move($pdo, (int) $l['product_id'], $l['variant_id'] ? (int) $l['variant_id'] : null, (int) $l['quantity']);
+            sumup_stock_move($pdo, (int) $l['product_id'], $l['variant_id'] ? (int) $l['variant_id'] : null, (int) $l['quantity'],
+                             "sumup-refund:{$sale['transaction_id']}:$i");
             $back += (int) $l['quantity'];
         }
         $pdo->commit();
@@ -456,14 +464,14 @@ function _sumup_edit_sale(PDO $pdo, int $sale_id, callable $fn): string
 {
     $pdo->beginTransaction();
     try {
-        $stmt = $pdo->prepare('SELECT `lines`, needs_attention, refunded_at FROM sumup_sales WHERE id = ? FOR UPDATE');
+        $stmt = $pdo->prepare('SELECT transaction_id, `lines`, needs_attention, refunded_at FROM sumup_sales WHERE id = ? FOR UPDATE');
         $stmt->execute([$sale_id]);
         $sale = $stmt->fetch(PDO::FETCH_ASSOC);
         if (!$sale || $sale['refunded_at'] !== null || !(int) $sale['needs_attention']) {
             $pdo->rollBack();
             return 'Тази продажба вече не чака избор. Презаредете страницата.';
         }
-        $lines = $fn((array) json_decode((string) $sale['lines'], true));
+        $lines = $fn((array) json_decode((string) $sale['lines'], true), (string) $sale['transaction_id']);
         if (is_string($lines)) { $pdo->rollBack(); return $lines; }
         $pdo->prepare('UPDATE sumup_sales SET `lines` = ?, needs_attention = ? WHERE id = ?')
             ->execute([json_encode($lines, JSON_UNESCAPED_UNICODE), (int) sumup_lines_need_attention($lines), $sale_id]);
@@ -488,7 +496,7 @@ function sumup_resolve_line(PDO $pdo, int $sale_id, int $line, string $target): 
     $hit  = $skip ? null : sumup_parse_target($target);
     if (!$skip && ($hit === null || !sumup_target_exists($pdo, $hit))) return 'Изберете продукт от списъка.';
 
-    return _sumup_edit_sale($pdo, $sale_id, function (array $lines) use ($pdo, $line, $skip, $hit) {
+    return _sumup_edit_sale($pdo, $sale_id, function (array $lines, string $tx) use ($pdo, $line, $skip, $hit) {
         if (!isset($lines[$line]) || !empty($lines[$line]['done']) || !empty($lines[$line]['skipped'])) {
             return 'Този ред вече е отбелязан. Презаредете страницата.';
         }
@@ -496,7 +504,7 @@ function sumup_resolve_line(PDO $pdo, int $sale_id, int $line, string $target): 
             $lines[$line]['skipped'] = true;
             return $lines;
         }
-        sumup_stock_move($pdo, $hit[0], $hit[1], -(int) $lines[$line]['quantity']);
+        sumup_stock_move($pdo, $hit[0], $hit[1], -(int) $lines[$line]['quantity'], "sumup:$tx:$line");
         $lines[$line] = array_merge($lines[$line], ['product_id' => $hit[0], 'variant_id' => $hit[1], 'done' => true]);
         $key = sumup_norm((string) $lines[$line]['name']);
         if ($key !== '' && !in_array($key, SUMUP_NO_PRODUCT_NAMES, true) && !sumup_name_lacks_variant($pdo, $key)) {
@@ -524,10 +532,10 @@ function sumup_resolve_sale_products(PDO $pdo, int $sale_id, array $picks): stri
     }
     if (!$clean) return 'Изберете поне един продукт или натиснете „Не е продукт от магазина“.';
 
-    return _sumup_edit_sale($pdo, $sale_id, function (array $lines) use ($pdo, $clean) {
+    return _sumup_edit_sale($pdo, $sale_id, function (array $lines, string $tx) use ($pdo, $clean) {
         if ($lines) return 'Тази продажба има продукти от SumUp — изберете ги ред по ред.';
         foreach ($clean as [$hit, $qty]) {
-            sumup_stock_move($pdo, $hit[0], $hit[1], -$qty);
+            sumup_stock_move($pdo, $hit[0], $hit[1], -$qty, "sumup:$tx:" . count($lines));
             $lines[] = ['name' => '', 'quantity' => $qty, 'product_id' => $hit[0], 'variant_id' => $hit[1], 'done' => true, 'skipped' => false];
         }
         return $lines;

@@ -78,15 +78,24 @@ define('GOOGLE_ADS_PURCHASE_LABEL', '');  // add-to-cart conversion label
 // define('SITE_PHONE_PUBLIC', false);
 
 // ── Shared stock (optional) ───────────────────────────────────────────────────
-// Sell items whose stock another site on the same MySQL server keeps, so both
-// shops sell from one count. Map this site's product / variant ids to the other
-// site's; this site's database user needs SELECT and UPDATE on that database.
-// If it can't be reached, those items show as sold out. See includes/shared_stock.php.
+// Two sites of the organisation sell the same items from one count, over a
+// signed web API — neither needs access to the other's database. Make a long
+// random secret (e.g. `openssl rand -hex 32`) and put it on both sites.
+// If the other site can't be reached, its items show as sold out. See includes/shared_stock.php.
+//
+// On the site that keeps the count — which site may sell what (this site's ids):
+// define('SHARED_STOCK_CLIENTS', [
+//     'shop.example.org' => ['secret' => '<the secret>', 'items' => ['product_variants:8', 'products:3']],
+// ]);
+//
+// On the site that sells from it — this site's product / variant ids => the other site's:
 // define('SHARED_STOCK', [
-//     'db'       => 'other_site_db',
-//     'name'     => 'example.org',
-//     'products' => [],          // this site's product id => the other site's
-//     'variants' => [41 => 8],   // this site's variant id => the other site's
+//     'url'      => 'https://home.example.org',
+//     'client'   => 'shop.example.org',
+//     'secret'   => '<the secret>',
+//     'name'     => 'home.example.org',
+//     'products' => [],
+//     'variants' => [41 => 8],
 // ]);
 // A product here that is a variant there: 'products' => [2 => ['variant' => 10]].
 

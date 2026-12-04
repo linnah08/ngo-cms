@@ -235,63 +235,35 @@ function distribution_shop_ordered_qty(PDO $pdo, int $product_id, ?int $variant_
  * A line counts once it took stock (done) and while its sale isn't refunded.
  * Lines still waiting on the SumUp page took nothing yet, so they don't count.
  *
- * Both SumUp accounts count: this site's own, and — for items whose stock the
- * other site keeps (SHARED_STOCK) — the other site's, whose lines name the other
- * site's product/variant ids and are mapped back to this site's items here.
+ * Both count: this site's own SumUp sales, and the card-reader sales another
+ * site made of items whose stock this site keeps (shared stock — that site
+ * reports each one, shared_stock_sumup_sold()). A sale both sites recorded,
+ * because both were once connected to the same SumUp account, counts once.
  *
- * home_error is true when the other site's SumUp sales couldn't be read (no
- * access, database down): its sales are then missing from the counts, and the
- * page says so. A home site without SumUp (no table) simply has none.
- *
- * @return array{by_item: array<string,int>, home_error: bool}  keys "product_id:variant_id" (0 = none)
+ * @return array{by_item: array<string,int>}  keys "product_id:variant_id" (0 = none)
  */
 function distribution_sumup_sold(PDO $pdo): array
 {
     $by_item = [];
-    $add     = function (array $sales, callable $item_of) use (&$by_item): void {
-        foreach ($sales as $s) {
-            foreach (json_decode((string) $s['lines'], true) ?: [] as $l) {
-                if (empty($l['done']) || empty($l['product_id'])) continue;
-                $key = $item_of((int) $l['product_id'], (int) ($l['variant_id'] ?? 0));
-                if ($key !== null) $by_item[$key] = ($by_item[$key] ?? 0) + max(0, (int) ($l['quantity'] ?? 0));
-            }
-        }
-    };
-    $sql = 'SELECT `lines` FROM %s WHERE refunded_at IS NULL';
-
+    $own_tx  = [];
     try {
-        $add($pdo->query(sprintf($sql, 'sumup_sales'))->fetchAll(PDO::FETCH_ASSOC),
-             fn(int $p, int $v): string => "$p:$v");
+        $sales = $pdo->query('SELECT transaction_id, `lines`, refunded_at FROM sumup_sales')->fetchAll(PDO::FETCH_ASSOC);
     } catch (PDOException $e) {
-        error_log('distribution_sumup_sold: ' . $e->getMessage());   // no SumUp table here: nothing to count
+        $sales = [];   // no SumUp table here: nothing of its own to count
     }
-
-    $c = shared_stock_config();
-    if (!$c || (!$c['products'] && !$c['variants'])) return ['by_item' => $by_item, 'home_error' => false];
-
-    // The other site's item ("products:<id>" or "product_variants:<id>") => this site's "product:variant".
-    $local = [];
-    foreach ($c['products'] as $pid => $home) $local[$home['table'] . ':' . $home['id']] = "$pid:0";
-    if ($c['variants']) {
-        $ids  = array_keys($c['variants']);
-        $stmt = $pdo->prepare('SELECT id, product_id FROM product_variants WHERE id IN (' . implode(',', array_fill(0, count($ids), '?')) . ')');
-        $stmt->execute($ids);
-        foreach ($stmt->fetchAll(PDO::FETCH_KEY_PAIR) as $vid => $pid) {
-            $home = $c['variants'][(int) $vid];
-            $local[$home['table'] . ':' . $home['id']] = "$pid:$vid";
+    foreach ($sales as $s) {
+        $own_tx[(string) $s['transaction_id']] = true;
+        if ($s['refunded_at'] !== null) continue;
+        foreach (json_decode((string) $s['lines'], true) ?: [] as $l) {
+            if (empty($l['done']) || empty($l['product_id'])) continue;
+            $key = (int) $l['product_id'] . ':' . (int) ($l['variant_id'] ?? 0);
+            $by_item[$key] = ($by_item[$key] ?? 0) + max(0, (int) ($l['quantity'] ?? 0));
         }
     }
-
-    try {
-        $sales = $pdo->query(sprintf($sql, "`{$c['db']}`.sumup_sales"))->fetchAll(PDO::FETCH_ASSOC);
-    } catch (PDOException $e) {
-        if ($e->getCode() === '42S02') return ['by_item' => $by_item, 'home_error' => false];   // the other site has no SumUp
-        error_log('distribution_sumup_sold: the SumUp sales of ' . ($c['name'] ?: $c['db']) . ' could not be read. (' . $e->getMessage() . ')');
-        return ['by_item' => $by_item, 'home_error' => true];
+    foreach (shared_stock_sumup_sold($pdo, $own_tx) as $key => $n) {
+        $by_item[$key] = ($by_item[$key] ?? 0) + $n;
     }
-    $add($sales, fn(int $p, int $v): ?string =>
-        $local[$v ? "product_variants:$v" : "products:$p"] ?? null);
-    return ['by_item' => $by_item, 'home_error' => false];
+    return ['by_item' => $by_item];
 }
 
 /**

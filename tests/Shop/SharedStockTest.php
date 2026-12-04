@@ -5,11 +5,11 @@ use PHPUnit\Framework\TestCase;
 use PHPUnit\Framework\Attributes\Group;
 
 /**
- * Stock kept by another site — includes/shared_stock.php.
+ * Stock kept by another site, over the signed API — includes/shared_stock.php.
  *
- * The "other site" here is the test database itself: a local item is pointed at
- * a second row in the same tables, which is exactly the cross-database query the
- * live sites run, with the database name being this one.
+ * Both sites are the test database: a local item points at a second "home" row,
+ * and the selling site's requests go through the home site's own verify + serve
+ * (tests/Support/SharedStockLoopback.php).
  */
 #[Group('shop')]
 final class SharedStockTest extends TestCase
@@ -23,6 +23,7 @@ final class SharedStockTest extends TestCase
         require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/shared_stock.php';
         require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/order_stock.php';
         require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/sumup.php';
+        require_once dirname(__DIR__) . '/Support/SharedStockLoopback.php';
         if (!test_db_available()) return;
         require_once $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/db.php';
         self::$pdo = get_pdo();
@@ -30,7 +31,7 @@ final class SharedStockTest extends TestCase
 
     public static function tearDownAfterClass(): void
     {
-        unset($GLOBALS['_shared_stock_config']);
+        SharedStockLoopback::tearDown();
         if (!self::$pdo) return;
         if (self::$order_ids) {
             $in = implode(',', array_fill(0, count(self::$order_ids), '?'));
@@ -45,7 +46,8 @@ final class SharedStockTest extends TestCase
 
     protected function tearDown(): void
     {
-        unset($GLOBALS['_shared_stock_config']);
+        if (self::$pdo?->inTransaction()) self::$pdo->rollBack();
+        SharedStockLoopback::tearDown();
     }
 
     private function requireDb(): void
@@ -75,22 +77,67 @@ final class SharedStockTest extends TestCase
     }
 
     /** A local variant pointed at a "home" variant; returns [local product, local variant, home variant]. */
-    private function sharedVariant(int $local_stock, int $home_stock, string $db = DB_NAME): array
+    private function sharedVariant(int $local_stock, int $home_stock): array
     {
         $home_product = $this->product();
         $home_variant = $this->variant($home_product, $home_stock);
         $local_product = $this->product();
         $local_variant = $this->variant($local_product, $local_stock);
-        $GLOBALS['_shared_stock_config'] = ['db' => $db, 'name' => 'oddminds.org', 'variants' => [$local_variant => $home_variant]];
+        SharedStockLoopback::setUp(variants: [$local_variant => $home_variant]);
         return [$local_product, $local_variant, $home_variant];
     }
 
-    public function testConfigNeedsAPlainDatabaseName(): void
+    private function moves(): array
     {
-        $GLOBALS['_shared_stock_config'] = ['db' => 'x`; DROP TABLE orders; --', 'variants' => [1 => 2]];
-        $this->assertNull(shared_stock_config());
-        $GLOBALS['_shared_stock_config'] = ['db' => 'site_db', 'variants' => ['3' => '7', 0 => 5, 4 => -1]];
+        $s = self::$pdo->prepare('SELECT ref, item, delta, applied, moved, reason FROM shared_stock_moves WHERE client = ? ORDER BY id');
+        $s->execute([SharedStockLoopback::$client]);
+        return $s->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    public function testConfigNeedsHttpsALongSecretAndNoDatabaseName(): void
+    {
+        $ok = ['url' => 'https://home.test/', 'client' => 'shop', 'secret' => str_repeat('s', 32), 'variants' => ['3' => '7', 0 => 5, 4 => -1]];
+        $GLOBALS['_shared_stock_config'] = $ok;
         $this->assertSame([3 => ['table' => 'product_variants', 'id' => 7]], shared_stock_config()['variants']);
+        $this->assertSame('https://home.test', shared_stock_config()['url']);
+        foreach ([['url' => 'http://home.test'], ['secret' => 'short'], ['client' => ''], ['url' => null, 'db' => 'other_db']] as $bad) {
+            $GLOBALS['_shared_stock_config'] = array_filter($bad + $ok, fn($v) => $v !== null);
+            $this->assertNull(shared_stock_config(), json_encode($bad));
+        }
+    }
+
+    public function testTheHomeSiteRefusesBadSignaturesReplaysAndOldRequests(): void
+    {
+        $this->requireDb();
+        SharedStockLoopback::setUp(variants: [1 => 2]);
+        $client = SharedStockLoopback::$client;
+        $body   = '{"action":"counts","items":[]}';
+        $sign   = function (string $nonce, int $time, string $secret = SharedStockLoopback::SECRET, string $b = '') use ($client, $body): array {
+            return ['X-Stock-Client' => $client, 'X-Stock-Time' => (string) $time, 'X-Stock-Nonce' => $nonce,
+                    'X-Stock-Signature' => shared_stock_signature($secret, $client, (string) $time, $nonce, $b ?: $body)];
+        };
+        $nonce = bin2hex(random_bytes(16));
+        $this->assertSame($client, shared_stock_verify(self::$pdo, $sign($nonce, time()), $body));
+        $this->assertNull(shared_stock_verify(self::$pdo, $sign($nonce, time()), $body), 'a nonce is good once');
+        $this->assertNull(shared_stock_verify(self::$pdo, $sign(bin2hex(random_bytes(16)), time() - 600), $body), 'too old');
+        $this->assertNull(shared_stock_verify(self::$pdo, $sign(bin2hex(random_bytes(16)), time(), str_repeat('x', 40)), $body), 'wrong secret');
+        $this->assertNull(shared_stock_verify(self::$pdo, $sign(bin2hex(random_bytes(16)), time()), '{"action":"move"}'), 'changed body');
+        $h = $sign(bin2hex(random_bytes(16)), time());
+        $h['X-Stock-Client'] = 'someone-else';
+        $this->assertNull(shared_stock_verify(self::$pdo, $h, $body), 'unknown site');
+    }
+
+    public function testTheHomeSiteOnlyAnswersForTheItemsItShared(): void
+    {
+        $this->requireDb();
+        [$product, $local, $home] = $this->sharedVariant(local_stock: 0, home_stock: 5);
+        $other = $this->variant($this->product(), 9);
+
+        $r = shared_stock_serve(self::$pdo, SharedStockLoopback::$client, ['action' => 'counts', 'items' => ["product_variants:$home", "product_variants:$other"]]);
+        $this->assertSame(["product_variants:$home" => 5], $r['body']['counts']);
+        $r = shared_stock_serve(self::$pdo, SharedStockLoopback::$client, ['action' => 'move', 'item' => "product_variants:$other", 'delta' => -1, 'ref' => 'x1']);
+        $this->assertSame(403, $r['status']);
+        $this->assertSame(9, $this->stock('product_variants', $other));
     }
 
     public function testAProductHereCanShareAVariantsStockThere(): void
@@ -99,9 +146,9 @@ final class SharedStockTest extends TestCase
         $home_product = $this->product();
         $home_variant = $this->variant($home_product, 9);
         $local = $this->product(0);
-        $GLOBALS['_shared_stock_config'] = ['db' => DB_NAME, 'products' => [$local => ['variant' => $home_variant]]];
+        SharedStockLoopback::setUp(products: [$local => ['variant' => $home_variant]]);
 
-        shared_stock_sync(self::$pdo);
+        shared_stock_sync(self::$pdo, true);
         $this->assertSame(9, $this->stock('products', $local));
         $this->assertTrue(stock_move(self::$pdo, $local, null, -4, 'guard'));
         $this->assertSame(5, $this->stock('product_variants', $home_variant));
@@ -134,16 +181,17 @@ final class SharedStockTest extends TestCase
         $this->requireDb();
         [, $local, ] = $this->sharedVariant(local_stock: 0, home_stock: 7);
 
-        shared_stock_sync(self::$pdo);
+        shared_stock_sync(self::$pdo, true);
         $this->assertSame(7, $this->stock('product_variants', $local));
     }
 
     public function testWhenTheOtherSiteCantBeReachedSharedItemsAreSoldOutNotOversold(): void
     {
         $this->requireDb();
-        [$product, $local, ] = $this->sharedVariant(local_stock: 8, home_stock: 8, db: 'no_such_db_' . bin2hex(random_bytes(3)));
+        [$product, $local, ] = $this->sharedVariant(local_stock: 8, home_stock: 8);
+        SharedStockLoopback::down();
 
-        shared_stock_sync(self::$pdo);
+        shared_stock_sync(self::$pdo, true);
         $this->assertSame(0, $this->stock('product_variants', $local));
         $this->assertFalse(stock_move(self::$pdo, $product, $local, -1, 'guard'));
     }
@@ -165,7 +213,7 @@ final class SharedStockTest extends TestCase
         $this->requireDb();
         $home = $this->product(6);
         $local = $this->product(0);
-        $GLOBALS['_shared_stock_config'] = ['db' => DB_NAME, 'products' => [$local => $home]];
+        SharedStockLoopback::setUp(products: [$local => $home]);
 
         $this->assertTrue(stock_move(self::$pdo, $local, null, -2, 'guard'));
         $this->assertSame(4, $this->stock('products', $home));
@@ -198,8 +246,60 @@ final class SharedStockTest extends TestCase
         $this->requireDb();
         [$product, $local, $home] = $this->sharedVariant(local_stock: 1, home_stock: 1);
 
-        sumup_stock_move(self::$pdo, $product, $local, -3);
+        sumup_stock_move(self::$pdo, $product, $local, -3, 'sumup:tx1:0');
         $this->assertSame(0, $this->stock('product_variants', $home));
+    }
+
+    public function testTheSameRefNeverTakesStockTwice(): void
+    {
+        $this->requireDb();
+        [$product, $local, $home] = $this->sharedVariant(local_stock: 10, home_stock: 10);
+
+        sumup_stock_move(self::$pdo, $product, $local, -3, 'sumup:tx2:0');
+        sumup_stock_move(self::$pdo, $product, $local, -3, 'sumup:tx2:0');   // the same sale imported again
+        $this->assertSame(7, $this->stock('product_variants', $home));
+        $this->assertSame(7, $this->stock('product_variants', $local));
+        $this->assertCount(1, $this->moves());
+    }
+
+    public function testAMoveInsideARolledBackTransactionIsUndoneOnTheHomeSite(): void
+    {
+        $this->requireDb();
+        [$product, $local, $home] = $this->sharedVariant(local_stock: 5, home_stock: 5);
+
+        self::$pdo->beginTransaction();
+        $this->assertTrue(stock_move(self::$pdo, $product, $local, -2, 'guard', 'order', 'order:abc'));
+        $this->assertSame(3, $this->stock('product_variants', $home));
+        self::$pdo->rollBack();   // e.g. the order insert failed
+
+        $this->assertSame(5, $this->stock('product_variants', $home));
+        $this->assertSame([], $this->moves(), 'the undone move is forgotten, so a retry moves afresh');
+
+        self::$pdo->beginTransaction();
+        $this->assertTrue(stock_move(self::$pdo, $product, $local, -2, 'guard', 'order', 'order:abc'));
+        self::$pdo->commit();
+        $this->assertSame(3, $this->stock('product_variants', $home));
+        $this->assertSame(['undo'], array_values(array_filter(array_column(SharedStockLoopback::$sent, 'action'), fn($a) => $a === 'undo')));
+    }
+
+    public function testAStallSaleMovesOnlyWhatWasThereButTheLedgerKeepsTheSale(): void
+    {
+        $this->requireDb();
+        [$product, $local, $home] = $this->sharedVariant(local_stock: 1, home_stock: 1);
+
+        sumup_stock_move(self::$pdo, $product, $local, -3, 'sumup:tx3:0');
+        $m = $this->moves()[0];
+        $this->assertSame([-3, -1, 'sumup'], [(int) $m['delta'], (int) $m['applied'], $m['reason']]);
+    }
+
+    public function testWithoutTheHomeSiteASaleIsRefusedAndNothingMoves(): void
+    {
+        $this->requireDb();
+        [$product, $local, $home] = $this->sharedVariant(local_stock: 4, home_stock: 4);
+        SharedStockLoopback::down();
+
+        $this->assertFalse(stock_move(self::$pdo, $product, $local, -1, 'guard'));
+        $this->assertSame(4, $this->stock('product_variants', $home));
     }
 
     public function testTheProductEditorPassesOnItsChangeNotItsNumber(): void
