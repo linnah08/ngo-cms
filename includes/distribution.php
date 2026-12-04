@@ -228,6 +228,73 @@ function distribution_shop_ordered_qty(PDO $pdo, int $product_id, ?int $variant_
 }
 
 /**
+ * Items sold through a SumUp card reader, per item — for reference only, like
+ * shop_ordered: these sales already came off live stock, so they are inside
+ * sold_online and never subtracted again.
+ *
+ * A line counts once it took stock (done) and while its sale isn't refunded.
+ * Lines still waiting on the SumUp page took nothing yet, so they don't count.
+ *
+ * Both SumUp accounts count: this site's own, and — for items whose stock the
+ * other site keeps (SHARED_STOCK) — the other site's, whose lines name the other
+ * site's product/variant ids and are mapped back to this site's items here.
+ *
+ * home_error is true when the other site's SumUp sales couldn't be read (no
+ * access, database down): its sales are then missing from the counts, and the
+ * page says so. A home site without SumUp (no table) simply has none.
+ *
+ * @return array{by_item: array<string,int>, home_error: bool}  keys "product_id:variant_id" (0 = none)
+ */
+function distribution_sumup_sold(PDO $pdo): array
+{
+    $by_item = [];
+    $add     = function (array $sales, callable $item_of) use (&$by_item): void {
+        foreach ($sales as $s) {
+            foreach (json_decode((string) $s['lines'], true) ?: [] as $l) {
+                if (empty($l['done']) || empty($l['product_id'])) continue;
+                $key = $item_of((int) $l['product_id'], (int) ($l['variant_id'] ?? 0));
+                if ($key !== null) $by_item[$key] = ($by_item[$key] ?? 0) + max(0, (int) ($l['quantity'] ?? 0));
+            }
+        }
+    };
+    $sql = 'SELECT `lines` FROM %s WHERE refunded_at IS NULL';
+
+    try {
+        $add($pdo->query(sprintf($sql, 'sumup_sales'))->fetchAll(PDO::FETCH_ASSOC),
+             fn(int $p, int $v): string => "$p:$v");
+    } catch (PDOException $e) {
+        error_log('distribution_sumup_sold: ' . $e->getMessage());   // no SumUp table here: nothing to count
+    }
+
+    $c = shared_stock_config();
+    if (!$c || (!$c['products'] && !$c['variants'])) return ['by_item' => $by_item, 'home_error' => false];
+
+    // The other site's item ("products:<id>" or "product_variants:<id>") => this site's "product:variant".
+    $local = [];
+    foreach ($c['products'] as $pid => $home) $local[$home['table'] . ':' . $home['id']] = "$pid:0";
+    if ($c['variants']) {
+        $ids  = array_keys($c['variants']);
+        $stmt = $pdo->prepare('SELECT id, product_id FROM product_variants WHERE id IN (' . implode(',', array_fill(0, count($ids), '?')) . ')');
+        $stmt->execute($ids);
+        foreach ($stmt->fetchAll(PDO::FETCH_KEY_PAIR) as $vid => $pid) {
+            $home = $c['variants'][(int) $vid];
+            $local[$home['table'] . ':' . $home['id']] = "$pid:$vid";
+        }
+    }
+
+    try {
+        $sales = $pdo->query(sprintf($sql, "`{$c['db']}`.sumup_sales"))->fetchAll(PDO::FETCH_ASSOC);
+    } catch (PDOException $e) {
+        if ($e->getCode() === '42S02') return ['by_item' => $by_item, 'home_error' => false];   // the other site has no SumUp
+        error_log('distribution_sumup_sold: the SumUp sales of ' . ($c['name'] ?: $c['db']) . ' could not be read. (' . $e->getMessage() . ')');
+        return ['by_item' => $by_item, 'home_error' => true];
+    }
+    $add($sales, fn(int $p, int $v): ?string =>
+        $local[$v ? "product_variants:$v" : "products:$p"] ?? null);
+    return ['by_item' => $by_item, 'home_error' => false];
+}
+
+/**
  * Every figure of one item's ledger.
  *
  * The headline numbers split everything produced:
@@ -238,16 +305,19 @@ function distribution_shop_ordered_qty(PDO $pdo, int $product_id, ?int $variant_
  *                       tickets and anything else checkout took off live stock
  *   with_distributors = handed to distributors − what they reported sold
  *   remaining         = unallocated + still in the shop (what the NGO still has)
+ * sold_sumup is the part of sold_online that went through a SumUp card reader
+ * (see distribution_sumup_sold(); pass its result in when summing many items).
  * shop_surplus is how many more items the shop holds than its 'online' records
  * cover (stock typed in by hand); then the split adds up to more than produced.
  *
  * @return array{produced:int, to_distributors:int, to_online:int, to_personal:int,
  *               to_samples:int, to_writeoff:int, available:int, online_stock:int, shop_ordered:int,
- *               distributor_sold:int, sold_online:int, sold:int,
+ *               distributor_sold:int, sold_online:int, sold_sumup:int, sold:int,
  *               with_distributors:int, remaining:int, shop_surplus:int}
  */
-function distribution_item_summary(PDO $pdo, int $product_id, ?int $variant_id): array
+function distribution_item_summary(PDO $pdo, int $product_id, ?int $variant_id, ?array $sumup = null): array
 {
+    $sumup ??= distribution_sumup_sold($pdo);
     $produced = distribution_total_produced($pdo, $product_id, $variant_id);
     $by_dest  = array_fill_keys(DISTRIBUTION_DESTINATIONS, 0);
     [$where, $params] = _distribution_scope($product_id, $variant_id);
@@ -276,6 +346,7 @@ function distribution_item_summary(PDO $pdo, int $product_id, ?int $variant_id):
         'shop_ordered'      => distribution_shop_ordered_qty($pdo, $product_id, $variant_id),
         'distributor_sold'  => $distributor_sold,
         'sold_online'       => $sold_online,
+        'sold_sumup'        => (int) ($sumup['by_item'][$product_id . ':' . (int) $variant_id] ?? 0),
         'sold'              => $distributor_sold + $by_dest['personal'] + $sold_online,
         'with_distributors' => $by_dest['distributor'] - $distributor_sold,
         'remaining'         => max(0, $available) + max(0, $online_stock),
@@ -288,12 +359,13 @@ function distribution_item_summary(PDO $pdo, int $product_id, ?int $variant_id):
  *
  * @return array{items: list<array>, total: array<string,int>}
  */
-function distribution_product_summary(PDO $pdo, array $product): array
+function distribution_product_summary(PDO $pdo, array $product, ?array $sumup = null): array
 {
+    $sumup ??= distribution_sumup_sold($pdo);
     $rows  = [];
     $total = [];
     foreach (distribution_product_items($pdo, $product) as $item) {
-        $s      = distribution_item_summary($pdo, (int) $product['id'], $item['variant_id']);
+        $s      = distribution_item_summary($pdo, (int) $product['id'], $item['variant_id'], $sumup);
         $rows[] = $item + $s;
         foreach ($s as $k => $v) $total[$k] = ($total[$k] ?? 0) + $v;
     }
@@ -306,19 +378,20 @@ function distribution_product_summary(PDO $pdo, array $product): array
  *
  * @return list<array{product: array, items: list<array>, total: array<string,int>}>
  */
-function distribution_overview(PDO $pdo): array
+function distribution_overview(PDO $pdo, ?array $sumup = null): array
 {
     $ids = array_map('intval', $pdo->query(
         'SELECT product_id FROM distribution_batches UNION SELECT product_id FROM distribution_allocations'
     )->fetchAll(PDO::FETCH_COLUMN));
     if (!$ids) return [];
 
-    $out = [];
+    $sumup ??= distribution_sumup_sold($pdo);
+    $out   = [];
     foreach (distribution_products($pdo) as $p) {
         if (!in_array((int) $p['id'], $ids, true)) continue;
         $product = distribution_product($pdo, (int) $p['id']);
         if (!$product) continue;
-        $out[] = ['product' => $product] + distribution_product_summary($pdo, $product);
+        $out[] = ['product' => $product] + distribution_product_summary($pdo, $product, $sumup);
     }
     return $out;
 }

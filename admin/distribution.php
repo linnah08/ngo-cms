@@ -317,7 +317,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
 // ── Page data ─────────────────────────────────────────────────────────────────
 $products = distribution_products($pdo);
-$overview = distribution_overview($pdo);
+$sumup    = distribution_sumup_sold($pdo);
+$overview = distribution_overview($pdo, $sumup);
 $today    = date('Y-m-d');
 
 // Every item the forms' „Продукт“ dropdowns offer — one per product, or per variant.
@@ -547,14 +548,17 @@ $box = 'background:#fff;border:1px solid var(--border);border-radius:var(--radiu
 <?php
   $ov_n        = fn(int $v): string => number_format($v, 0, ',', ' ');
   $ov_writeoff = array_sum(array_map(fn($o) => (int) ($o['total']['to_writeoff'] ?? 0), $overview)) > 0;
+  // The SumUp column shows once any item was sold through a card reader, or when the other site's sales couldn't be read.
+  $ov_sumup    = $sumup['home_error'] || array_sum(array_map(fn($o) => (int) ($o['total']['sold_sumup'] ?? 0), $overview)) > 0;
   $ov_cell     = 'text-align:right;font-variant-numeric:tabular-nums;';
   $ov_rowhead  = 'text-align:left;font-weight:600;text-transform:none;letter-spacing:normal;font-size:.95rem;color:var(--text);background:transparent;';
   /** One row of numbers; $s is an item or a product total. */
-  $ov_numbers  = function (array $s, bool $bold) use ($ov_n, $ov_writeoff, $ov_cell): string {
+  $ov_numbers  = function (array $s, bool $bold) use ($ov_n, $ov_writeoff, $ov_sumup, $ov_cell): string {
       $w    = $bold ? 'font-weight:700;' : '';
       $html = '<td style="' . $ov_cell . $w . '">' . $ov_n((int) $s['produced']) . '</td>'
-            . '<td style="' . $ov_cell . $w . '">' . $ov_n((int) $s['sold']) . '</td>'
-            . '<td style="' . $ov_cell . $w . '">' . $ov_n((int) $s['to_samples']) . '</td>';
+            . '<td style="' . $ov_cell . $w . '">' . $ov_n((int) $s['sold']) . '</td>';
+      if ($ov_sumup) $html .= '<td style="' . $ov_cell . $w . '">' . $ov_n((int) ($s['sold_sumup'] ?? 0)) . '</td>';
+      $html .= '<td style="' . $ov_cell . $w . '">' . $ov_n((int) $s['to_samples']) . '</td>';
       if ($ov_writeoff) $html .= '<td style="' . $ov_cell . $w . '">' . $ov_n((int) ($s['to_writeoff'] ?? 0)) . '</td>';
       $html .= '<td style="' . $ov_cell . '"><strong>' . $ov_n((int) $s['remaining']) . '</strong>';
       if ((int) $s['with_distributors'] > 0) {
@@ -583,14 +587,23 @@ $box = 'background:#fff;border:1px solid var(--border);border-radius:var(--radiu
   <p class="dist-hint" style="margin:0 0 1rem;max-width:75ch;line-height:1.55;">
     „Продадени“ е всичко продадено — онлайн, лично и от дистрибуторите. „Налични за продажба“ е това, което още е при вас:
     в склада и в онлайн магазина. Бройките, дадени на дистрибутори и още непродадени, са отделно.
+    <?php if ($ov_sumup): ?>„SumUp“ е колко от продадените са платени с карта на терминала SumUp — те вече са вътре в „Продадени“.
+    Продажба, която чака да изберете продукта в страницата SumUp, се брои, след като го изберете.<?php endif; ?>
   </p>
+  <?php if ($sumup['home_error']): ?>
+  <p role="status" style="margin:0 0 1rem;padding:.6rem .85rem;border-left:4px solid #b45309;background:#fff7ed;color:#7c2d12;max-width:75ch;">
+    <strong>Внимание:</strong> не успяхме да прочетем продажбите със SumUp на <?= h(shared_stock_config()['name'] ?: 'другия сайт') ?>,
+    затова колоната „SumUp“ показва само продажбите, записани тук. Опитайте отново по-късно.
+  </p>
+  <?php endif; ?>
   <div class="admin-table-wrap" style="max-height:none;">
     <table class="admin-table" style="font-variant-numeric:tabular-nums;">
-      <caption style="position:absolute;left:-9999px;">Произведени, продадени, подарени и налични бройки по продукти</caption>
+      <caption style="position:absolute;left:-9999px;">Произведени, продадени<?= $ov_sumup ? ' (от тях със SumUp)' : '' ?>, подарени и налични бройки по продукти</caption>
       <thead><tr>
         <th scope="col" style="min-width:12rem;">Продукт</th>
         <th scope="col" style="text-align:right;">Произведени</th>
         <th scope="col" style="text-align:right;">Продадени</th>
+        <?php if ($ov_sumup): ?><th scope="col" style="text-align:right;">SumUp</th><?php endif; ?>
         <th scope="col" style="text-align:right;">Подарени</th>
         <?php if ($ov_writeoff): ?><th scope="col" style="text-align:right;">Отписани</th><?php endif; ?>
         <th scope="col" style="text-align:right;">Налични за продажба</th>
@@ -601,7 +614,7 @@ $box = 'background:#fff;border:1px solid var(--border);border-radius:var(--radiu
           <th scope="row" style="<?= $ov_rowhead ?>">
             <a href="/admin/distribution.php?product=<?= (int) $op['id'] ?>"><?= h($op['name_bg']) ?></a><?= $op['active'] ? '' : ' <span class="dist-hint">(неактивен)</span>' ?>
           </th>
-          <?= $ov_numbers($o['total'] + ['produced' => 0, 'sold' => 0, 'to_samples' => 0, 'remaining' => 0, 'with_distributors' => 0], $is_var) ?>
+          <?= $ov_numbers($o['total'] + ['produced' => 0, 'sold' => 0, 'sold_sumup' => 0, 'to_samples' => 0, 'remaining' => 0, 'with_distributors' => 0], $is_var) ?>
         </tr>
         <?php if ($is_var && count($o['items']) > 1): // one variant would just repeat the product's row
           foreach ($o['items'] as $it): ?>
@@ -616,7 +629,7 @@ $box = 'background:#fff;border:1px solid var(--border);border-radius:var(--radiu
       </tbody>
       <?php if (count($overview) > 1):
         // Sum of the product rows only — variant rows are already inside their product's row.
-        $ov_sum = ['produced' => 0, 'sold' => 0, 'to_samples' => 0, 'to_writeoff' => 0, 'remaining' => 0, 'with_distributors' => 0];
+        $ov_sum = ['produced' => 0, 'sold' => 0, 'sold_sumup' => 0, 'to_samples' => 0, 'to_writeoff' => 0, 'remaining' => 0, 'with_distributors' => 0];
         foreach ($overview as $o) foreach ($ov_sum as $k => $_) $ov_sum[$k] += (int) ($o['total'][$k] ?? 0);
       ?>
       <tfoot>
