@@ -759,4 +759,11 @@ final class NewsletterTest extends TestCase
             $this->assertStringContainsString('newsletter_form_lang($_POST)', $src, $rel);
         }
     }
+
+    /** Shared sign-up links (https://<site>/#subscribe) jump to the footer form — keep the id. */
+    public function test_footer_signup_form_has_the_subscribe_anchor(): void
+    {
+        $src = (string) file_get_contents($_SERVER['DOCUMENT_ROOT'] . '/templates/footer.php');
+        $this->assertMatchesRegularExpression('/<section id="subscribe" class="newsletter-banner"/', $src);
+    }
 }

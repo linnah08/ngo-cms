@@ -86,7 +86,7 @@ final class SiteFooterSitemapTest extends TestCase
         $footer = (string) file_get_contents("$root/templates/footer.php");
         $this->assertStringContainsString('includes/site_extensions.php', $footer);
         $this->assertStringContainsString('site_footer_partials()', $footer);
-        $this->assertLessThan(strpos($footer, '<section class="newsletter-banner"'), strpos($footer, 'site_footer_partials()'), 'above the sign-up band');
+        $this->assertLessThan(strpos($footer, 'class="newsletter-banner"'), strpos($footer, 'site_footer_partials()'), 'above the sign-up band');
         $map = (string) file_get_contents("$root/sitemap.php");
         $this->assertStringContainsString('includes/site_extensions.php', $map);
         $this->assertLessThan(strpos($map, 'module_link_visible'), strpos($map, 'site_sitemap_paths()'), 'switched-off modules still filter site addresses');
