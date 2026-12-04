@@ -766,4 +766,13 @@ final class NewsletterTest extends TestCase
         $src = (string) file_get_contents($_SERVER['DOCUMENT_ROOT'] . '/templates/footer.php');
         $this->assertMatchesRegularExpression('/<section id="subscribe" class="newsletter-banner"/', $src);
     }
+
+    /** The footer form shows to everyone, also to browsers that subscribed before (om_nl_sub). */
+    public function test_footer_signup_form_ignores_the_subscribed_cookie(): void
+    {
+        $src = (string) file_get_contents($_SERVER['DOCUMENT_ROOT'] . '/templates/footer.php');
+        $this->assertMatchesRegularExpression('/\$_show_nl_banner = [^;]*;/', $src);
+        preg_match('/\$_show_nl_banner = [^;]*;/', $src, $m);
+        $this->assertStringNotContainsString('om_nl_sub', $m[0]);
+    }
 }

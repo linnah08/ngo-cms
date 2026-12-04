@@ -16,10 +16,12 @@ $_fhelp_en  = $_fmenus['footer_help']['en']   ?? [];
 $pages      = $pages ?? load_json(CONTENT_PATH . '/pages.json');
 ?>
 <?php
-// Show newsletter banner unless visitor already subscribed (cookie) or is in admin
+// The sign-up band shows on every public page, also to people who subscribed
+// before: the om_nl_sub cookie belongs to one browser, not one person, and a
+// shared #subscribe link must always land on the form. Not in admin.
 $_is_admin_page  = str_starts_with($_SERVER['REQUEST_URI'] ?? '', '/admin');
 // No sign-up band while „Бюлетин“ is off (Admin → Модули).
-$_show_nl_banner = module_enabled_with_needs('newsletter') && empty($_COOKIE['om_nl_sub']) && !$_is_admin_page;
+$_show_nl_banner = module_enabled_with_needs('newsletter') && !$_is_admin_page;
 ?>
 <?php // Messages nothing on the page has shown yet — above all the sign-up
       // band's own result. Shown whether or not the band is: a successful
@@ -42,7 +44,7 @@ if (!$_is_admin_page) {
       // for contrast); else a theme's palette sets --newsletter-bg / --newsletter-fg;
       // else the original teal and white. Full-strength text, never faded: a faded
       // line would no longer meet the contrast the admin preview promises. ?>
-<section id="subscribe" class="newsletter-banner" style="scroll-margin-top:5rem;background:var(--newsletter-bg,#037F9B);padding:3rem 0;">
+<section id="subscribe" class="newsletter-banner" style="scroll-margin-top:8rem;background:var(--newsletter-bg,#037F9B);padding:3rem 0;">
   <div class="container" style="max-width:680px;text-align:center;">
     <?php // Heading and line are editable in Edit mode (newsletter section of pages.json).
           require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/newsletter.php';
