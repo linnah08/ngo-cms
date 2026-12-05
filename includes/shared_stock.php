@@ -42,7 +42,7 @@
  * the home site records it and never moves stock twice for the same one, so a
  * retry, or a card-reader sale imported twice, takes nothing extra. A move made
  * inside a transaction that is then rolled back is undone on the home site.
- * shared_stock_sync() refreshes the local copies at most once a minute. When the
+ * shared_stock_sync() refreshes the local copies at most once an hour. When the
  * home site can't be reached, the copies keep their last count; nothing is
  * oversold, because every sale still has to be moved on the home site.
  */
@@ -51,7 +51,7 @@ require_once __DIR__ . '/error-alerts.php';
 
 const SHARED_STOCK_MIN_SECRET = 32;
 const SHARED_STOCK_MAX_SKEW   = 300;   // seconds a signed request may be early or late
-const SHARED_STOCK_SYNC_EVERY = 60;    // seconds between refreshes of the local copies
+const SHARED_STOCK_SYNC_EVERY = 3600;  // seconds between refreshes of the local copies (each sale also refreshes its own item)
 
 // ── Signing (both sides) ──────────────────────────────────────────────────────
 
@@ -279,7 +279,7 @@ function shared_stock_transaction_ended(bool $committed): void
 
 /**
  * Bring every shared item's local count up to date with the home site — at most
- * once a minute unless $force. Runs from get_pdo(). When the home site can't be
+ * once an hour unless $force. Runs from get_pdo(). When the home site can't be
  * reached, the local copies keep their last count and the admin is alerted — a
  * slow minute on the other site must not empty this shop. An item the home site
  * answers without (gone, or no longer allowed) is sold out here.

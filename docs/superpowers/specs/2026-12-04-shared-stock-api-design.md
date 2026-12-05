@@ -70,7 +70,7 @@ transaction counted once even when both sites have it.
 shared item it calls `move` (a random ref when none given) and copies the
 answer into the local row. Moves made inside an open transaction are remembered;
 a `rollBack()` on the site's PDO (and a shutdown with the transaction still
-open) sends `undo` for each. Counts refresh from `counts` at most once a minute.
+open) sends `undo` for each. Counts refresh from `counts` at most once an hour.
 SumUp lines use `sumup:<transaction id>:<line>` and
 `sumup-refund:<transaction id>:<line>`. SumUp lines taken before this change
 are sent once with `record`.
