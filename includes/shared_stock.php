@@ -43,7 +43,8 @@
  * retry, or a card-reader sale imported twice, takes nothing extra. A move made
  * inside a transaction that is then rolled back is undone on the home site.
  * shared_stock_sync() refreshes the local copies at most once a minute. When the
- * home site can't be reached, shared items show as sold out, never oversold.
+ * home site can't be reached, the copies keep their last count; nothing is
+ * oversold, because every sale still has to be moved on the home site.
  */
 
 require_once __DIR__ . '/error-alerts.php';
@@ -218,7 +219,7 @@ function stock_move(PDO $pdo, int $product_id, ?int $variant_id, int $delta, str
     try {
         $r = shared_stock_request('move', ['item' => $item, 'delta' => $delta, 'mode' => $mode, 'reason' => $reason, 'ref' => $ref]);
     } catch (Throwable $e) {
-        _shared_stock_unreachable($e);
+        _shared_stock_unreachable($e, 'could not be reached, so a stock change for one of its products did not go through.');
         return false;
     }
     if (!empty($r['moved']) && empty($r['again']) && $pdo->inTransaction()) {
@@ -279,7 +280,9 @@ function shared_stock_transaction_ended(bool $committed): void
 /**
  * Bring every shared item's local count up to date with the home site — at most
  * once a minute unless $force. Runs from get_pdo(). When the home site can't be
- * reached, the shared items are set to 0 — sold out — and the admin is alerted.
+ * reached, the local copies keep their last count and the admin is alerted — a
+ * slow minute on the other site must not empty this shop. An item the home site
+ * answers without (gone, or no longer allowed) is sold out here.
  */
 function shared_stock_sync(PDO $pdo, bool $force = false): void
 {
@@ -297,12 +300,12 @@ function shared_stock_sync(PDO $pdo, bool $force = false): void
     try {
         $counts = (array) (shared_stock_request('counts', ['items' => array_keys($items)])['counts'] ?? []);
     } catch (Throwable $e) {
-        _shared_stock_unreachable($e);
-        $counts = [];
+        _shared_stock_unreachable($e, 'could not be reached, so its products keep the last stock count seen here.');
+        return;
     }
     try {
         foreach ($items as $item => $locals) {
-            // An item the home site didn't answer for (gone, not allowed, unreachable) is sold out here.
+            // An item the home site didn't answer for (gone, not allowed) is sold out here.
             $stock = isset($counts[$item]) ? (int) $counts[$item] : 0;
             foreach ($locals as [$table, $local]) {
                 $pdo->prepare("UPDATE `$table` SET stock = ? WHERE id = ? AND stock <> ?")->execute([$stock, $local, $stock]);
@@ -318,7 +321,7 @@ function _shared_stock_unreachable(Throwable $e, string $what = ''): void
 {
     $c = shared_stock_config();
     $msg = 'Shared stock: ' . ($c['name'] ?? 'the other site') . ' — '
-         . ($what ?: 'could not be reached, so its products show as sold out here.') . ' (' . $e->getMessage() . ')';
+         . ($what ?: 'could not be reached.') . ' (' . $e->getMessage() . ')';
     error_log($msg);
     try {
         error_alert_capture('SharedStock', $msg, __FILE__, __LINE__);

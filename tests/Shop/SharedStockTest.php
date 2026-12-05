@@ -185,15 +185,27 @@ final class SharedStockTest extends TestCase
         $this->assertSame(7, $this->stock('product_variants', $local));
     }
 
-    public function testWhenTheOtherSiteCantBeReachedSharedItemsAreSoldOutNotOversold(): void
+    public function testWhenTheOtherSiteCantBeReachedTheLastCountStaysButNothingIsSold(): void
     {
         $this->requireDb();
         [$product, $local, ] = $this->sharedVariant(local_stock: 8, home_stock: 8);
         SharedStockLoopback::down();
 
         shared_stock_sync(self::$pdo, true);
+        $this->assertSame(8, $this->stock('product_variants', $local), 'a missed check does not empty the shop');
+        $this->assertFalse(stock_move(self::$pdo, $product, $local, -1, 'guard'), 'a sale still needs the other site');
+        $this->assertSame(8, $this->stock('product_variants', $local));
+    }
+
+    public function testAnItemTheOtherSiteNoLongerAnswersForIsSoldOut(): void
+    {
+        $this->requireDb();
+        $home = $this->variant($this->product(), 6);
+        $local = $this->variant($this->product(), 6);
+        SharedStockLoopback::setUp(variants: [$local => $home], allowed: []);
+
+        shared_stock_sync(self::$pdo, true);
         $this->assertSame(0, $this->stock('product_variants', $local));
-        $this->assertFalse(stock_move(self::$pdo, $product, $local, -1, 'guard'));
     }
 
     public function testAnItemOfThisSitesOwnIsUntouchedByTheSetting(): void

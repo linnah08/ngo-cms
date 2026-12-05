@@ -19,7 +19,8 @@ SumUp column on the home site never saw the selling site's card sales.
 - A move carries a reference; the same reference never moves stock twice.
 - The home site's SumUp column counts the selling site's card sales.
 - Same behaviour for the shop as before: a sale is checked against the one real
-  count, and when the home site can't be reached shared items show as sold out.
+  count, and when the home site can't be reached the local copies keep their last
+  count (a sale still has to be moved on the home site, so nothing is oversold).
 
 Non-goals: SumUp on both sites (only the selling site imports card sales), any
 admin UI for the API, changing which items are shared.

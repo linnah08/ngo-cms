@@ -81,7 +81,7 @@ define('GOOGLE_ADS_PURCHASE_LABEL', '');  // add-to-cart conversion label
 // Two sites of the organisation sell the same items from one count, over a
 // signed web API — neither needs access to the other's database. Make a long
 // random secret (e.g. `openssl rand -hex 32`) and put it on both sites.
-// If the other site can't be reached, its items show as sold out. See includes/shared_stock.php.
+// If the other site can't be reached, its items keep their last count, and a sale of them is refused until it answers. See includes/shared_stock.php.
 //
 // On the site that keeps the count — which site may sell what (this site's ids):
 // define('SHARED_STOCK_CLIENTS', [
