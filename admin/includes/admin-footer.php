@@ -137,44 +137,6 @@
   document.addEventListener('keydown', function (e) {
     if (overlay.style.display !== 'none' && e.key === 'Escape') closeModal();
   });
-
-  /* ── Shared helpers called by individual pages ── */
-
-  window._pickMemberPhoto = function (btn) {
-    openMediaPicker(function (p) {
-      var row = btn.closest('.member-row');
-      row.querySelector('[name="member_photo[]"]').value = p;
-      var fg  = btn.closest('.form-group');
-      var img = fg.querySelector('img');
-      if (img) {
-        img.src = p;
-      } else {
-        img = document.createElement('img');
-        img.src = p; img.alt = '';
-        img.style.cssText = 'height:80px;border-radius:4px;margin-bottom:.5rem;display:block;';
-        fg.insertBefore(img, btn);
-      }
-    });
-  };
-
-  window._pickProjectImage = function (btn) {
-    openMediaPicker(function (p) {
-      var row   = btn.closest('.project-row');
-      var hf    = row.querySelector('.proj-images-field');
-      var imgs  = JSON.parse(hf.value || '[]');
-      imgs.push(p);
-      hf.value = JSON.stringify(imgs);
-      var thumbs = row.querySelector('.proj-thumbs');
-      var div = document.createElement('div');
-      div.className = 'proj-thumb';
-      div.style.cssText = 'position:relative;display:inline-block;';
-      div.innerHTML = '<img src="' + p.replace(/"/g, '&quot;') + '" style="height:70px;border-radius:4px;object-fit:cover;">'
-        + '<button type="button" onclick="removeProjectImage(this,' + JSON.stringify(p) + ')" aria-label="Премахни снимката"'
-        + ' style="position:absolute;top:-8px;right:-8px;background:#c0392b;color:#fff;border:none;'
-        + 'border-radius:50%;width:24px;height:24px;font-size:12px;cursor:pointer;line-height:1;"><span aria-hidden="true">✕</span></button>';
-      thumbs.appendChild(div);
-    });
-  };
 })();
 
 (function () {
