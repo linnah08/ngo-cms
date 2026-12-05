@@ -60,7 +60,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         // ── BoxNow tiers (saved together with credentials) ────────────────────
         if ($section === 'boxnow_rates') {
-            $t1 = (float)($_POST['boxnow_rate_tier1'] ?? 3.99);
+            $t1 = (float)($_POST['boxnow_rate_tier1'] ?? 1.99);
             $t2 = (float)($_POST['boxnow_rate_tier2'] ?? 4.99);
             $t3 = (float)($_POST['boxnow_rate_tier3'] ?? 5.99);
             $t4 = (float)($_POST['boxnow_rate_tier4'] ?? 7.99);
@@ -75,6 +75,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $saved = true;
         }
     }
+}
+
+// The BoxNow price checkout charges is the shipping_rates row; the form shows
+// that, so it can't show one price while checkout charges another (a release
+// migration may have moved the row without touching the encrypted setting).
+$boxnow_locker_rate = '1.99';
+try {
+    $r = $pdo->query("SELECT rate_eur FROM shipping_rates WHERE courier='boxnow' AND delivery_type='locker'")->fetchColumn();
+    if ($r !== false) $boxnow_locker_rate = (string)$r;
+} catch (Throwable $e) {
+    $boxnow_locker_rate = setting_get('boxnow_rate_tier1', '1.99');
 }
 
 // Helper: "●●●●●●●●" if set, empty string if not
@@ -224,7 +235,7 @@ require_once $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/admin-header.php';
     <input type="hidden" name="section" value="boxnow_rates">
     <div class="admin-form-grid">
       <label>До 3 кг (€)
-        <input type="text" name="boxnow_rate_tier1" value="<?= h(setting_get('boxnow_rate_tier1', '3.99')) ?>">
+        <input type="text" name="boxnow_rate_tier1" value="<?= h($boxnow_locker_rate) ?>">
       </label>
       <label>До 6 кг (€)
         <input type="text" name="boxnow_rate_tier2" value="<?= h(setting_get('boxnow_rate_tier2', '4.99')) ?>">

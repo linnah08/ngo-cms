@@ -204,7 +204,7 @@ class BoxNowCourier
         $weight = (float)($parcel['weight'] ?? 0);
 
         // Weight-based tiers — configurable via admin/couriers.php (settings table)
-        $t1 = function_exists('setting_get') ? (float) setting_get('boxnow_rate_tier1', '3.99') : 3.99;
+        $t1 = function_exists('setting_get') ? (float) setting_get('boxnow_rate_tier1', '1.99') : 1.99;
         $t2 = function_exists('setting_get') ? (float) setting_get('boxnow_rate_tier2', '4.99') : 4.99;
         $t3 = function_exists('setting_get') ? (float) setting_get('boxnow_rate_tier3', '5.99') : 5.99;
         $t4 = function_exists('setting_get') ? (float) setting_get('boxnow_rate_tier4', '7.99') : 7.99;
