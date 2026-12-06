@@ -150,6 +150,103 @@ function campaign_bank_donation_invoice_data(array $d): array
 }
 
 /**
+ * One hand-entered donation of this campaign, as the form shows it, or null
+ * when the id is not a hand-entered donation of this campaign. 'cert_number'
+ * is set once a certificate exists: then only email and note may change.
+ */
+function campaign_bank_donation_get(PDO $pdo, int $campaignId, int $orderId): ?array
+{
+    $st = $pdo->prepare("
+        SELECT o.*, d.formatted_number AS cert_number
+          FROM orders o
+          LEFT JOIN documents d ON d.order_id = o.id AND d.type = 'donation_cert'
+         WHERE o.id = ? AND o.campaign_id = ?
+    ");
+    $st->execute([$orderId, $campaignId]);
+    $o = $st->fetch(PDO::FETCH_ASSOC);
+    if (!$o || !order_is_manual_donation($o)) return null;
+    $inv = json_decode((string) $o['invoice_data'], true) ?: [];
+    $company = ($inv['donor_type'] ?? '') === 'company';
+    return [
+        'id'          => (int) $o['id'],
+        'cert_number' => $o['cert_number'] !== null ? (string) $o['cert_number'] : null,
+        'name'        => (string) $o['customer_name'],
+        'amount'      => number_format((float) $o['total_eur'], 2, '.', ''),
+        'date'        => substr((string) $o['created_at'], 0, 10),
+        'email'       => (string) $o['customer_email'],
+        'note'        => (string) ($inv['note'] ?? ''),
+        'type'        => $company ? 'company' : 'individual',
+        'eik'         => $company ? (string) ($inv['eik'] ?? '') : '',
+        'mol'         => $company ? (string) ($inv['mol'] ?? '') : '',
+        'cert'        => $o['cert_number'] !== null || $o['donation_cert_not_needed_at'] === null,
+    ];
+}
+
+/**
+ * The form as it may be saved for $entry: with a certificate, everything the
+ * certificate prints (name, amount, date, donor type, ЕИК, МОЛ) is taken from
+ * the saved donation, whatever was posted; only email and note come from the form.
+ */
+function campaign_bank_donation_editable_post(array $entry, array $post): array
+{
+    if ($entry['cert_number'] === null) return $post;
+    return [
+        'bd_name'       => $entry['name'],
+        'bd_amount'     => $entry['amount'],
+        'bd_date'       => $entry['date'],
+        'bd_donor_type' => $entry['type'],
+        'bd_eik'        => $entry['eik'],
+        'bd_mol'        => $entry['mol'],
+        'bd_email'      => $post['bd_email'] ?? '',
+        'bd_note'       => $post['bd_note'] ?? '',
+        'bd_cert'       => '1',
+    ];
+}
+
+/**
+ * Save checked changes ($d from campaign_bank_donation_parse() of
+ * campaign_bank_donation_editable_post()) to a hand-entered donation. Without a
+ * certificate, the „certificate not needed“ mark follows the tick box; the
+ * certificate itself is issued by the caller. Returns false when the donation
+ * is not a hand-entered one of this campaign.
+ */
+function campaign_bank_donation_update(PDO $pdo, int $campaignId, int $orderId, array $d): bool
+{
+    $entry = campaign_bank_donation_get($pdo, $campaignId, $orderId);
+    if ($entry === null) return false;
+    if ($entry['cert_number'] !== null) {
+        $d = ['email' => $d['email'], 'note' => $d['note'], 'cert' => true] + $entry;   // certificate's fields stay
+    }
+
+    $st = $pdo->prepare('SELECT invoice_data, donation_cert_not_needed_at FROM orders WHERE id = ?');
+    $st->execute([$orderId]);
+    $row = $st->fetch(PDO::FETCH_ASSOC);
+    $old = json_decode((string) $row['invoice_data'], true) ?: [];
+    unset($old['company_name'], $old['eik'], $old['mol']);   // dropped when a company becomes a person
+    $inv = campaign_bank_donation_invoice_data($d) + $old;
+
+    $notNeeded = $entry['cert_number'] !== null ? $row['donation_cert_not_needed_at']
+        : ($d['cert'] ? null : ($row['donation_cert_not_needed_at'] ?? date('Y-m-d H:i:s')));
+
+    $amount = round((float) $d['amount'], 2);
+    $when   = $d['date'] . ' 12:00:00';
+    $pdo->prepare('
+        UPDATE orders
+           SET customer_name = ?, customer_email = ?, items = ?, subtotal_eur = ?, total_eur = ?,
+               paid_at = ?, created_at = ?, invoice_data = ?, donation_cert_not_needed_at = ?
+         WHERE id = ? AND campaign_id = ?
+    ')->execute([
+        $d['name'], $d['email'],
+        json_encode([['type' => 'donation', 'amount_eur' => $amount]], JSON_UNESCAPED_UNICODE),
+        $amount, $amount, $when, $when,
+        json_encode($inv, JSON_UNESCAPED_UNICODE),
+        $notNeeded,
+        $orderId, $campaignId,
+    ]);
+    return true;
+}
+
+/**
  * Issue the donation certificate for a hand-entered donation and tell the
  * signer, the same way „Генерирай сертификат“ on the order page does.
  * Returns null on success, or a plain-language reason it was not made.

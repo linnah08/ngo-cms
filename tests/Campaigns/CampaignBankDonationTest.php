@@ -225,4 +225,121 @@ final class CampaignBankDonationTest extends TestCase
         $this->expectException(InvalidArgumentException::class);
         campaign_bank_donation_add(get_pdo(), 999999999, campaign_bank_donation_parse($this->post())['data']);
     }
+
+    // ── Editing ──────────────────────────────────────────────────────────────
+
+    private function edit(int $cid, int $id, array $post): array
+    {
+        $pdo   = get_pdo();
+        $entry = campaign_bank_donation_get($pdo, $cid, $id);
+        $this->assertNotNull($entry);
+        $p = campaign_bank_donation_parse(campaign_bank_donation_editable_post($entry, $post));
+        if (!$p['errors']) $this->assertTrue(campaign_bank_donation_update($pdo, $cid, $id, $p['data']));
+        return $p;
+    }
+
+    private function giveCertificate(int $id): void
+    {
+        get_pdo()->prepare("INSERT INTO documents (order_id, type, number, formatted_number, file_path) VALUES (?, 'donation_cert', 999998, '99998', 'x.pdf')")->execute([$id]);
+    }
+
+    public function testGetGivesTheFormValues(): void
+    {
+        $cid = $this->campaign();
+        $id  = $this->add($cid, ['bd_donor_type' => 'company', 'bd_name' => 'ООД Пример', 'bd_eik' => '175074752', 'bd_mol' => 'Иван',
+                                 'bd_amount' => '25,5', 'bd_date' => '2026-11-03', 'bd_email' => 'f@example.org', 'bd_note' => 'ref 9']);
+        $e = campaign_bank_donation_get(get_pdo(), $cid, $id);
+        $this->assertSame(['ООД Пример', '25.50', '2026-11-03', 'f@example.org', 'ref 9', 'company', '175074752', 'Иван', false, null],
+            [$e['name'], $e['amount'], $e['date'], $e['email'], $e['note'], $e['type'], $e['eik'], $e['mol'], $e['cert'], $e['cert_number']]);
+    }
+
+    public function testGetRefusesOtherCampaignAndOnlineOrders(): void
+    {
+        $pdo = get_pdo();
+        $cid = $this->campaign();
+        $id  = $this->add($cid);
+        $this->assertNull(campaign_bank_donation_get($pdo, $this->campaign(), $id));
+        $pdo->prepare("INSERT INTO orders (order_number,type,status,customer_name,customer_email,items,subtotal_eur,shipping_eur,total_eur,payment_method,payment_status,invoice_data,campaign_id)
+                       VALUES (?, 'donation', 'new', 'Онлайн', 'o@example.org', '[]', 10, 0, 10, 'card', 'paid', '{}', ?)")
+            ->execute([generate_order_number(), $cid]);
+        $online = (int) $pdo->lastInsertId();
+        self::$orderIds[] = $online;
+        $this->assertNull(campaign_bank_donation_get($pdo, $cid, $online));
+        $this->assertFalse(campaign_bank_donation_update($pdo, $cid, $online, campaign_bank_donation_parse($this->post())['data']));
+    }
+
+    public function testEditWithoutCertificateChangesEverythingAndTheTotal(): void
+    {
+        $cid = $this->campaign();
+        $id  = $this->add($cid, ['bd_amount' => '50']);
+        $p = $this->edit($cid, $id, $this->post(['bd_name' => 'Мария Иванова', 'bd_amount' => '80', 'bd_date' => '2026-10-10',
+                                                  'bd_email' => 'm@example.org', 'bd_note' => 'поправено']));
+        $this->assertSame([], $p['errors']);
+        $e = campaign_bank_donation_get(get_pdo(), $cid, $id);
+        $this->assertSame(['Мария Иванова', '80.00', '2026-10-10', 'm@example.org', 'поправено'], [$e['name'], $e['amount'], $e['date'], $e['email'], $e['note']]);
+        $this->assertSame(80.0, campaign_raised($cid));
+        $st = get_pdo()->prepare('SELECT paid_at FROM orders WHERE id = ?');
+        $st->execute([$id]);
+        $this->assertStringStartsWith('2026-10-10', $st->fetchColumn());
+    }
+
+    public function testEditCompanyToPersonDropsCompanyDetails(): void
+    {
+        $cid = $this->campaign();
+        $id  = $this->add($cid, ['bd_donor_type' => 'company', 'bd_name' => 'ООД', 'bd_eik' => '175074752']);
+        $this->edit($cid, $id, $this->post(['bd_donor_type' => 'individual', 'bd_name' => 'Иван']));
+        $st = get_pdo()->prepare('SELECT invoice_data FROM orders WHERE id = ?');
+        $st->execute([$id]);
+        $inv = json_decode($st->fetchColumn(), true);
+        $this->assertSame('individual', $inv['donor_type']);
+        $this->assertArrayNotHasKey('eik', $inv);
+        $this->assertArrayNotHasKey('company_name', $inv);
+        $this->assertTrue($inv['manual_entry']);
+    }
+
+    public function testEditBadValuesSavesNothing(): void
+    {
+        $cid = $this->campaign();
+        $id  = $this->add($cid, ['bd_amount' => '50']);
+        $p = $this->edit($cid, $id, $this->post(['bd_amount' => 'abc']));
+        $this->assertArrayHasKey('bd_amount', $p['errors']);
+        $this->assertSame(50.0, campaign_raised($cid));
+    }
+
+    public function testTickBoxMovesTheNotNeededMark(): void
+    {
+        $pdo = get_pdo();
+        $cid = $this->campaign();
+        $id  = $this->add($cid);   // no certificate → marked not needed
+        $mark = fn() => (function () use ($pdo, $id) { $s = $pdo->prepare('SELECT donation_cert_not_needed_at FROM orders WHERE id = ?'); $s->execute([$id]); return $s->fetchColumn(); })();
+        $this->assertNotNull($mark());
+        $this->edit($cid, $id, $this->post(['bd_cert' => '1']));
+        $this->assertNull($mark(), 'certificate wanted again');
+        $this->edit($cid, $id, $this->post());
+        $this->assertNotNull($mark(), 'not wanted after all');
+    }
+
+    public function testWithCertificateOnlyEmailAndNoteChange(): void
+    {
+        $cid = $this->campaign();
+        $id  = $this->add($cid, ['bd_name' => 'Мария', 'bd_amount' => '50', 'bd_date' => '2026-11-01']);
+        $this->giveCertificate($id);
+        $p = $this->edit($cid, $id, [
+            'bd_name' => 'Друго име', 'bd_amount' => '999', 'bd_date' => '2026-01-01', 'bd_donor_type' => 'company', 'bd_eik' => '175074752',
+            'bd_email' => 'new@example.org', 'bd_note' => 'нова бележка',
+        ]);
+        $this->assertSame([], $p['errors']);
+        $e = campaign_bank_donation_get(get_pdo(), $cid, $id);
+        $this->assertSame(['Мария', '50.00', '2026-11-01', 'individual', 'new@example.org', 'нова бележка', '99998'],
+            [$e['name'], $e['amount'], $e['date'], $e['type'], $e['email'], $e['note'], $e['cert_number']]);
+        $this->assertSame(50.0, campaign_raised($cid));
+    }
+
+    public function testWithCertificateABadEmailIsStillRefused(): void
+    {
+        $cid = $this->campaign();
+        $id  = $this->add($cid);
+        $this->giveCertificate($id);
+        $this->assertArrayHasKey('bd_email', $this->edit($cid, $id, ['bd_email' => 'nope'])['errors']);
+    }
 }

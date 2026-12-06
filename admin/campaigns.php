@@ -23,6 +23,7 @@ $page_head_extra = tinymce_script_tag();
 $form_errors = [];
 $form        = null;   // the campaign being edited (row or posted values)
 $bd_errors   = [];     // the bank-transfer donation form: field => message
+$bd_edit     = null;   // the hand-entered donation being changed (campaign_bank_donation_get())
 $bd_values   = ['name' => '', 'amount' => '', 'date' => date('Y-m-d'), 'email' => '', 'note' => '',
                 'type' => 'individual', 'eik' => '', 'mol' => '', 'cert' => false];
 
@@ -75,6 +76,40 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $msg .= ' Сертификатът е създаден и чака подпис. Дарителят няма да получи имейл.';
                 } else {
                     flash_set('error', 'Дарението е добавено, но сертификатът не беше създаден: ' . $why
+                        . ' Създайте го с бутона на страницата на дарението.');
+                }
+            }
+            flash_set('success', $msg);
+            header('Location: /admin/campaigns.php?edit=' . $cid . '#bank-donations');
+            exit;
+        }
+    }
+
+    // Changes to a hand-entered donation. With a certificate, only email and note change.
+    if ($action === 'bank_donation_update') {
+        $cid   = (int) ($_POST['campaign_id'] ?? 0);
+        $pdo   = get_pdo();
+        $entry = $cid > 0 ? campaign_bank_donation_get($pdo, $cid, (int) ($_POST['order_id'] ?? 0)) : null;
+        if ($entry === null) {
+            flash_set('error', 'Това дарение не може да се промени оттук.');
+            header('Location: /admin/campaigns.php' . ($cid > 0 && campaign_by_id($cid) ? '?edit=' . $cid . '#bank-donations' : ''));
+            exit;
+        }
+        $parsed = campaign_bank_donation_parse(campaign_bank_donation_editable_post($entry, $_POST));
+        if ($parsed['errors']) {
+            $bd_errors = $parsed['errors'];
+            $bd_values = $parsed['data'];
+            $bd_edit   = $entry;
+            $_GET['edit'] = $cid;
+        } else {
+            campaign_bank_donation_update($pdo, $cid, $entry['id'], $parsed['data']);
+            $msg = 'Промените по дарението от ' . $parsed['data']['name'] . ' са запазени.';
+            if ($entry['cert_number'] === null && $parsed['data']['cert']) {
+                $why = campaign_bank_donation_issue_cert($pdo, $entry['id']);
+                if ($why === null) {
+                    $msg .= ' Сертификатът е създаден и чака подпис.';
+                } else {
+                    flash_set('error', 'Промените са запазени, но сертификатът не беше създаден: ' . $why
                         . ' Създайте го с бутона на страницата на дарението.');
                 }
             }
@@ -159,7 +194,7 @@ require_once $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/admin-header.php';
   <strong>Кампанията не е запазена:</strong>
   <ul style="margin:.4rem 0 0;padding-left:1.25rem;"><?php foreach ($form_errors as $e): ?><li><?= h($e) ?></li><?php endforeach; ?></ul>
 </div>
-<script>document.getElementById('campaignErrors').focus();</script>
+<script>document.getElementById('campaignErrors').setAttribute('data-focus-when-ready', '');</script>
 <?php endif; ?>
 
 <form method="post" id="campaignForm">
@@ -234,6 +269,13 @@ require_once $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/admin-header.php';
 
 <?php if ($form['id']):
     $bd_rows  = campaign_bank_donations(get_pdo(), (int) $form['id']);
+    if ($bd_edit === null && isset($_GET['bd_edit'])) {
+        $bd_edit = campaign_bank_donation_get(get_pdo(), (int) $form['id'], (int) $_GET['bd_edit']);
+        if ($bd_edit !== null) $bd_values = $bd_edit;
+    }
+    $bd_locked = $bd_edit !== null && $bd_edit['cert_number'] !== null;   // the certificate's fields can't change
+    $bd_ro     = $bd_locked ? ' readonly aria-describedby="bdLockedNote"' : '';
+    $bd_ro_css = $bd_locked ? 'background:#f1f5f9;color:#475569;' : '';
     $bd_err   = fn(string $f) => isset($bd_errors[$f]) ? ' aria-invalid="true" aria-describedby="' . $f . '_err"' : '';
     $bd_errp  = fn(string $f) => isset($bd_errors[$f]) ? '<p id="' . $f . '_err" style="margin:.3rem 0 0;font-size:.85rem;color:#a93226;font-weight:600;">⚠ ' . h($bd_errors[$f]) . '</p>' : '';
     $bd_inp   = fn(string $f) => $inp . (isset($bd_errors[$f]) ? 'border:2px solid #c0392b;' : ''); ?>
@@ -243,49 +285,63 @@ require_once $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/admin-header.php';
 
   <?php if ($bd_errors): ?>
   <div role="alert" tabindex="-1" id="bankDonErrors" style="margin:0 0 1rem;padding:.9rem 1.1rem;border:2px solid #c0392b;border-radius:8px;background:#fdf0ef;color:#a93226;">
-    <strong>Дарението не е добавено. Поправете:</strong>
+    <strong><?= $bd_edit ? 'Промените не са запазени.' : 'Дарението не е добавено.' ?> Поправете:</strong>
     <ul style="margin:.4rem 0 0;padding-left:1.25rem;"><?php foreach ($bd_errors as $f => $e): ?><li><a href="#<?= h($f) ?>" style="color:inherit;"><?= h($e) ?></a></li><?php endforeach; ?></ul>
   </div>
-  <script>document.getElementById('bankDonErrors').focus();</script>
+  <script>document.getElementById('bankDonErrors').setAttribute('data-focus-when-ready', '');</script>
+  <?php endif; ?>
+
+  <?php if ($bd_edit): ?>
+  <div style="margin:0 0 1rem;padding:.8rem 1rem;border:1px solid #93c5fd;border-left:4px solid #1d4ed8;border-radius:6px;background:#eff6ff;">
+    <h3 id="bdEditHead" tabindex="-1" style="margin:0;font-size:1rem;">✎ Промяна на дарение от <?= h($bd_edit['name']) ?></h3>
+    <?php if ($bd_locked): ?>
+    <p id="bdLockedNote" style="margin:.4rem 0 0;font-size:.88rem;">🔒 Има издаден сертификат № <?= h($bd_edit['cert_number']) ?>. Името, сумата, датата и данните на фирмата са отпечатани на него, затова тук може да промените само имейла и бележката. За да промените останалото, първо изтрийте неподписания сертификат от <a href="/admin/order-view.php?id=<?= (int) $bd_edit['id'] ?>">страницата на дарението</a>.</p>
+    <?php endif; ?>
+  </div>
+  <?php if (!$bd_errors): ?><script>document.getElementById('bdEditHead').setAttribute('data-focus-when-ready', '');</script><?php endif; ?>
   <?php endif; ?>
 
   <form method="post" novalidate>
     <?= csrf_field() ?>
-    <input type="hidden" name="action" value="bank_donation_add">
+    <input type="hidden" name="action" value="<?= $bd_edit ? 'bank_donation_update' : 'bank_donation_add' ?>">
     <input type="hidden" name="campaign_id" value="<?= (int) $form['id'] ?>">
+    <?php if ($bd_edit): ?><input type="hidden" name="order_id" value="<?= (int) $bd_edit['id'] ?>"><?php endif; ?>
     <fieldset style="border:0;padding:0;margin:0 0 1rem;">
       <legend style="<?= $lbl ?>">Дарителят е</legend>
       <div style="display:flex;flex-wrap:wrap;gap:1.25rem;">
         <?php foreach (['individual' => 'Човек', 'company' => 'Фирма или организация'] as $k => $l): ?>
         <label style="display:flex;align-items:center;gap:.45rem;min-height:44px;cursor:pointer;text-transform:none;letter-spacing:normal;font-size:.95rem;">
-          <input type="radio" name="bd_donor_type" value="<?= $k ?>"<?= $bd_values['type'] === $k ? ' checked' : '' ?> style="width:1.15rem;height:1.15rem;"> <?= $l ?></label>
+          <input type="radio" name="bd_donor_type" value="<?= $k ?>"<?= $bd_values['type'] === $k ? ' checked' : '' ?><?= $bd_locked ? ' disabled' : '' ?> style="width:1.15rem;height:1.15rem;"> <?= $l ?></label>
         <?php endforeach; ?>
       </div>
     </fieldset>
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:1rem;">
       <div><label for="bd_name" style="<?= $lbl ?>"><span id="bd_name_lbl"><?= $bd_values['type'] === 'company' ? 'Име на фирмата' : 'Име на дарителя' ?></span> <span style="font-weight:400;color:#64748b;">— задължително</span></label>
-        <input id="bd_name" name="bd_name" maxlength="150" autocomplete="off" value="<?= h($bd_values['name']) ?>" style="<?= $bd_inp('bd_name') ?>"<?= $bd_err('bd_name') ?>><?= $bd_errp('bd_name') ?></div>
+        <input id="bd_name" name="bd_name" maxlength="150" autocomplete="off" value="<?= h($bd_values['name']) ?>" style="<?= $bd_inp('bd_name') . $bd_ro_css ?>"<?= $bd_err('bd_name') ?><?= $bd_ro ?>><?= $bd_errp('bd_name') ?></div>
       <div><label for="bd_amount" style="<?= $lbl ?>">Сума (€) <span style="font-weight:400;color:#64748b;">— задължително</span></label>
-        <input id="bd_amount" name="bd_amount" inputmode="decimal" value="<?= h($bd_values['amount']) ?>" style="<?= $bd_inp('bd_amount') ?>"<?= $bd_err('bd_amount') ?>><?= $bd_errp('bd_amount') ?></div>
+        <input id="bd_amount" name="bd_amount" inputmode="decimal" value="<?= h($bd_values['amount']) ?>" style="<?= $bd_inp('bd_amount') . $bd_ro_css ?>"<?= $bd_err('bd_amount') ?><?= $bd_ro ?>><?= $bd_errp('bd_amount') ?></div>
       <div><label for="bd_date" style="<?= $lbl ?>">Дата на превода</label>
-        <input id="bd_date" type="date" name="bd_date" max="<?= date('Y-m-d') ?>" value="<?= h($bd_values['date']) ?>" style="<?= $bd_inp('bd_date') ?>"<?= $bd_err('bd_date') ?>><?= $bd_errp('bd_date') ?></div>
+        <input id="bd_date" type="date" name="bd_date" max="<?= date('Y-m-d') ?>" value="<?= h($bd_values['date']) ?>" style="<?= $bd_inp('bd_date') . $bd_ro_css ?>"<?= $bd_err('bd_date') ?><?= $bd_ro ?>><?= $bd_errp('bd_date') ?></div>
       <div><label for="bd_email" style="<?= $lbl ?>">Имейл <span style="font-weight:400;color:#64748b;">— по желание</span></label>
         <input id="bd_email" type="email" name="bd_email" maxlength="150" autocomplete="off" value="<?= h($bd_values['email']) ?>" style="<?= $bd_inp('bd_email') ?>"<?= $bd_err('bd_email') ?>><?= $bd_errp('bd_email') ?></div>
     </div>
     <div id="bd_company" style="display:<?= $bd_values['type'] === 'company' ? 'grid' : 'none' ?>;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:1rem;margin-top:1rem;">
       <div><label for="bd_eik" style="<?= $lbl ?>">ЕИК / БУЛСТАТ <span style="font-weight:400;color:#64748b;">— задължително за фирма</span></label>
-        <input id="bd_eik" name="bd_eik" inputmode="numeric" maxlength="20" value="<?= h($bd_values['eik']) ?>" style="<?= $bd_inp('bd_eik') ?>"<?= $bd_err('bd_eik') ?>><?= $bd_errp('bd_eik') ?></div>
+        <input id="bd_eik" name="bd_eik" inputmode="numeric" maxlength="20" value="<?= h($bd_values['eik']) ?>" style="<?= $bd_inp('bd_eik') . $bd_ro_css ?>"<?= $bd_err('bd_eik') ?><?= $bd_ro ?>><?= $bd_errp('bd_eik') ?></div>
       <div><label for="bd_mol" style="<?= $lbl ?>">МОЛ <span style="font-weight:400;color:#64748b;">— по желание</span></label>
-        <input id="bd_mol" name="bd_mol" maxlength="150" value="<?= h($bd_values['mol']) ?>" style="<?= $bd_inp('bd_mol') ?>"<?= $bd_err('bd_mol') ?>><?= $bd_errp('bd_mol') ?></div>
+        <input id="bd_mol" name="bd_mol" maxlength="150" value="<?= h($bd_values['mol']) ?>" style="<?= $bd_inp('bd_mol') . $bd_ro_css ?>"<?= $bd_err('bd_mol') ?><?= $bd_ro ?>><?= $bd_errp('bd_mol') ?></div>
     </div>
     <div style="margin-top:1rem;"><label for="bd_note" style="<?= $lbl ?>">Бележка <span style="font-weight:400;color:#64748b;">— по желание, напр. основание на превода</span></label>
       <input id="bd_note" name="bd_note" maxlength="<?= BANK_DONATION_NOTE_MAX ?>" value="<?= h($bd_values['note']) ?>" style="<?= $bd_inp('bd_note') ?>"<?= $bd_err('bd_note') ?>><?= $bd_errp('bd_note') ?></div>
     <div style="margin-top:1rem;display:flex;align-items:flex-start;gap:.6rem;">
-      <input id="bd_cert" type="checkbox" name="bd_cert" value="1"<?= $bd_values['cert'] ? ' checked' : '' ?> style="width:1.25rem;height:1.25rem;margin:.1rem 0 0;flex:none;" aria-describedby="bd_cert_help">
+      <input id="bd_cert" type="checkbox" name="bd_cert" value="1"<?= $bd_values['cert'] ? ' checked' : '' ?><?= $bd_locked ? ' disabled' : '' ?> style="width:1.25rem;height:1.25rem;margin:.1rem 0 0;flex:none;" aria-describedby="bd_cert_help">
       <div><label for="bd_cert" style="font-weight:600;text-transform:none;letter-spacing:normal;font-size:.95rem;">Издай сертификат за дарение</label>
         <p id="bd_cert_help" style="margin:.2rem 0 0;font-size:.85rem;color:#64748b;">Само ако дарителят го иска. Сертификатът получава следващия номер и отива за подпис. Може да го създадете и по-късно от страницата на дарението.</p></div>
     </div>
-    <p style="margin:1rem 0 0;"><button type="submit" class="btn btn--primary">Добави дарението</button></p>
+    <p style="margin:1rem 0 0;display:flex;flex-wrap:wrap;align-items:center;gap:1rem;">
+      <button type="submit" class="btn btn--primary"><?= $bd_edit ? 'Запази промените' : 'Добави дарението' ?></button>
+      <?php if ($bd_edit): ?><a href="/admin/campaigns.php?edit=<?= (int) $form['id'] ?>#bank-donations" style="padding:.6rem 0;">Отказ</a><?php endif; ?>
+    </p>
   </form>
 
   <script>
@@ -320,7 +376,9 @@ require_once $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/admin-header.php';
         <td style="padding:.5rem;white-space:nowrap;"><?= h(format_eur((float) $r['total_eur'])) ?></td>
         <td style="padding:.5rem;"><?= $r['cert_number'] ? '✓ № ' . h($r['cert_number']) : ($r['donation_cert_not_needed_at'] ? 'Не е нужен' : 'Още няма') ?></td>
         <td style="padding:.5rem;white-space:nowrap;">
-          <?php if (!$r['cert_number']): ?>
+          <a href="/admin/campaigns.php?edit=<?= (int) $form['id'] ?>&amp;bd_edit=<?= (int) $r['id'] ?>#bank-donations"
+             aria-label="Редактирай дарението от <?= h($r['customer_name']) ?>">Редактирай</a>
+          <?php if (!$r['cert_number']): ?> ·
           <button type="button" class="btn-link" style="color:#b91c1c;" data-bd-delete="<?= (int) $r['id'] ?>"
                   data-label="<?= h($r['customer_name'] . ', ' . format_eur((float) $r['total_eur'])) ?>">Изтрий</button>
           <?php endif; ?>
@@ -351,7 +409,16 @@ require_once $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/admin-header.php';
 <?php endif; ?>
 
 <script>
-tinymce.init(Object.assign({}, window._tinyBase, { selector: '#text, #text_en', min_height: 220 }));
+// Moving focus to an error box or the donation being edited waits for the
+// editors: setting them up takes focus back to the page.
+(function () {
+  function focusTarget() {
+    var el = document.querySelector('[data-focus-when-ready]');
+    if (el) { el.focus(); el.scrollIntoView({ block: 'start' }); }
+  }
+  var ready = tinymce.init(Object.assign({}, window._tinyBase, { selector: '#text, #text_en', min_height: 220 }));
+  if (ready && typeof ready.then === 'function') ready.then(focusTarget, focusTarget); else window.addEventListener('load', focusTarget);
+})();
 
 // The page address follows the title until it is typed by hand.
 (function () {
