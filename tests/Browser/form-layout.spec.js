@@ -129,6 +129,14 @@ for (const width of [1280, 1024]) test.describe(`admin at ${width}px`, () => {
     expect(failures).toEqual([]);
   });
 
+  // Not in the side menu: the form for a new campaign (Admin → Кампании → + Нова кампания).
+  test('forms line up on the campaign form', async ({ page }) => {
+    const res = await page.goto('/admin/campaigns.php?new=1');
+    if (res?.status() === 404) test.skip(true, 'the campaign module is off on this site');
+    await expect(page.locator('#campaignForm')).toBeVisible();
+    await expectTidy(page, '/admin/campaigns.php?new=1');
+  });
+
   // The partial refund form shipped with its fields at three different heights
   // and its button text cut off — the case this spec was written for.
   test('forms line up on a paid card order (partial refund form)', async ({ page }) => {

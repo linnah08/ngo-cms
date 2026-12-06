@@ -81,7 +81,8 @@ function admin_nav_items(?string $active_nav = null): array
 
     // ── Хора и кампании ──
     $add($shop && module_admin_page_visible('events.php'), ['key' => 'events', 'label' => 'Събития', 'href' => '/admin/events.php', 'icon' => 'calendar', 'area' => 'side', 'group' => 'Хора и кампании']);
-    $add($admin && module_admin_page_visible('campaign.php'), ['key' => 'campaign', 'label' => 'Кампания', 'href' => '/admin/campaign.php', 'icon' => 'megaphone', 'area' => 'side', 'group' => 'Хора и кампании']);
+    $add($admin && module_admin_page_visible('campaigns.php'), ['key' => 'campaigns', 'label' => 'Кампании', 'href' => '/admin/campaigns.php', 'icon' => 'megaphone', 'area' => 'side', 'group' => 'Хора и кампании']);
+    $add($admin && module_admin_page_visible('campaign.php'), ['key' => 'campaign', 'label' => 'Кампания (детайлна страница)', 'href' => '/admin/campaign.php', 'icon' => 'megaphone', 'area' => 'side', 'group' => 'Хора и кампании']);
     $add($admin && module_admin_page_visible('newsletter.php'), ['key' => 'newsletter', 'label' => 'Бюлетин', 'href' => '/admin/newsletter.php', 'icon' => 'mail', 'area' => 'side', 'group' => 'Хора и кампании',
         'nav' => ['newsletter', 'newsletter-compose', 'newsletter-send', 'newsletter-subscribers', 'newsletter-topics']]);
     $add($admin && module_admin_page_visible('volunteers.php'), ['key' => 'volunteers', 'label' => 'Доброволци', 'href' => '/admin/volunteers.php', 'icon' => 'heart', 'area' => 'side', 'group' => 'Хора и кампании']);

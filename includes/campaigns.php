@@ -279,3 +279,56 @@ function campaign_progress_html(array $c, float $raised, string $lang, bool $com
         . '<p style="margin:.45rem 0 0;font-size:' . ($compact ? '.85rem' : '1rem') . ';"><strong>' . h(format_eur($raised)) . '</strong> '
         . h(t_or('campaigns.of_goal', 'от {goal}', 'of {goal}', $lang, ['goal' => format_eur($goal)])) . ' · ' . $pct . '%</p>';
 }
+
+// ── Admin helpers ────────────────────────────────────────────────────────────
+
+/** Set the state of several campaigns at once; returns how many rows were asked for. */
+function campaigns_bulk_status(array $ids, string $status): int
+{
+    if (!array_key_exists($status, CAMPAIGN_STATUSES)) return 0;
+    $ids = array_values(array_unique(array_filter(array_map('intval', $ids), fn($v) => $v > 0)));
+    if (!$ids) return 0;
+    $in = implode(',', array_fill(0, count($ids), '?'));
+    // nosemgrep: tainted-sql-string — IN list is only ? placeholders; ids are int-cast and bound in execute()
+    get_pdo()->prepare("UPDATE campaigns SET status = ? WHERE id IN ($in)")->execute(array_merge([$status], $ids));
+    return count($ids);
+}
+
+/**
+ * Why a campaign can't be deleted (money already counted towards it, or
+ * expenses tagged with it), or null when it can. Such a campaign is marked
+ * „Завършена“ instead, so its history stays.
+ */
+function campaign_delete_blocker(int $id): ?string
+{
+    $pdo = get_pdo();
+    $st = $pdo->prepare('SELECT COUNT(*) FROM orders WHERE campaign_id = ?');
+    $st->execute([$id]);
+    $orders = (int) $st->fetchColumn();
+    $st = $pdo->prepare('SELECT COUNT(*) FROM volunteer_expenses WHERE campaign_id = ?');
+    $st->execute([$id]);
+    $expenses = (int) $st->fetchColumn();
+    if ($orders === 0 && $expenses === 0) return null;
+    return 'Кампанията не може да се изтрие — към нея има ' . ($orders > 0 ? 'дарения' : 'разходи на доброволци')
+        . '. Отбележи я като „Завършена“: тя ще спре да приема дарения, а историята ѝ ще се запази.';
+}
+
+/** The hand-typed expense rows from the edit form (parallel exp_* arrays). */
+function campaign_expense_rows_from_post(array $post): array
+{
+    $rows = [];
+    foreach ((array) ($post['exp_date'] ?? []) as $i => $date) {
+        $rows[] = [
+            'date'     => (string) $date,
+            'label'    => (string) ($post['exp_label'][$i] ?? ''),
+            'label_en' => (string) ($post['exp_label_en'][$i] ?? ''),
+            'amount'   => str_replace([',', ' '], ['.', ''], (string) ($post['exp_amount'][$i] ?? '')),
+        ];
+    }
+    return $rows;
+}
+
+function campaign_delete(int $id): void
+{
+    get_pdo()->prepare('DELETE FROM campaigns WHERE id = ?')->execute([$id]);
+}

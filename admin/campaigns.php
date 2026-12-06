@@ -1,0 +1,336 @@
+<?php
+/**
+ * Admin → Кампании: every campaign in one list (filter by state, change the
+ * state of several at once) and the form for one campaign (?edit=<id>, ?new=1):
+ * title, text, photo, goal, end date and the expenses typed in by hand.
+ *
+ * The older detailed campaign page (rewards, budget, FAQ) stays in
+ * admin/campaign.php. Volunteer expenses are tagged with a campaign in
+ * Admin → Разходи на доброволци.
+ */
+$page_title_admin = 'Кампании';
+$active_nav       = 'campaigns';
+require_once $_SERVER['DOCUMENT_ROOT'] . '/config.php';
+require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/settings.php';
+require_once $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/db.php';
+require_once $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/auth.php';
+admin_require_admin();
+module_admin_guard('campaign');
+require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/campaigns.php';
+
+$page_head_extra = tinymce_script_tag();
+$form_errors = [];
+$form        = null;   // the campaign being edited (row or posted values)
+
+// ── POST ─────────────────────────────────────────────────────────────────────
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    if (!csrf_verify()) { http_response_code(400); exit('Invalid token'); }
+    $action = (string) ($_POST['action'] ?? '');
+    $back   = '/admin/campaigns.php' . (in_array($_POST['return_status'] ?? '', array_keys(CAMPAIGN_STATUSES), true) ? '?status=' . $_POST['return_status'] : '');
+
+    if ($action === 'bulk_status') {
+        $status = (string) ($_POST['status'] ?? '');
+        $n = campaigns_bulk_status((array) ($_POST['ids'] ?? []), $status);
+        if ($n > 0) flash_set('success', $n === 1 ? '1 кампания е обновена.' : "$n кампании са обновени.");
+        else        flash_set('error', 'Нищо не е променено — избери поне една кампания и състояние.');
+        header('Location: ' . $back);
+        exit;
+    }
+
+    if ($action === 'delete') {
+        $id = (int) ($_POST['id'] ?? 0);
+        if ($id > 0 && campaign_by_id($id)) {
+            $blocker = campaign_delete_blocker($id);
+            if ($blocker !== null) {
+                flash_set('error', $blocker);
+            } else {
+                campaign_delete($id);
+                flash_set('success', 'Кампанията е изтрита.');
+            }
+        }
+        header('Location: ' . $back);
+        exit;
+    }
+
+    if ($action === 'save') {
+        $id   = (int) ($_POST['id'] ?? 0) ?: null;
+        $data = [
+            'slug'     => (string) ($_POST['slug'] ?? ''),
+            'title'    => (string) ($_POST['title'] ?? ''),
+            'title_en' => (string) ($_POST['title_en'] ?? ''),
+            'text'     => (string) ($_POST['text'] ?? ''),
+            'text_en'  => (string) ($_POST['text_en'] ?? ''),
+            'image'    => (string) ($_POST['image'] ?? ''),
+            'goal_eur' => str_replace([',', ' '], ['.', ''], (string) ($_POST['goal_eur'] ?? '')),
+            'end_date' => (string) ($_POST['end_date'] ?? ''),
+            'status'   => (string) ($_POST['status'] ?? 'draft'),
+        ];
+        $rows = campaign_expense_rows_from_post($_POST);
+        if ($id !== null && !campaign_by_id($id)) $id = null;
+        try {
+            $id = campaign_save($data, $id);
+            campaign_expenses_replace($id, $rows);
+            flash_set('success', 'Кампанията е запазена.');
+            header('Location: /admin/campaigns.php?edit=' . $id);
+            exit;
+        } catch (InvalidArgumentException $e) {
+            $form_errors[] = $e->getMessage();
+            $form = $data + ['id' => $id, 'expenses' => $rows];
+        }
+    }
+}
+
+// ── The form (?edit / ?new / a rejected save) ────────────────────────────────
+if ($form === null && isset($_GET['edit'])) {
+    $row = campaign_by_id((int) $_GET['edit']);
+    if ($row) {
+        $st = get_pdo()->prepare('SELECT expense_date AS date, label, label_en, amount FROM campaign_expenses WHERE campaign_id = ? ORDER BY expense_date, id');
+        $st->execute([(int) $row['id']]);
+        $form = $row + ['expenses' => $st->fetchAll(PDO::FETCH_ASSOC)];
+    }
+}
+if ($form === null && isset($_GET['new'])) {
+    $form = ['id' => null, 'slug' => '', 'title' => '', 'title_en' => '', 'text' => '', 'text_en' => '', 'image' => '',
+             'goal_eur' => '', 'end_date' => '', 'status' => 'draft', 'expenses' => []];
+}
+
+// ── The list ─────────────────────────────────────────────────────────────────
+$f_status  = array_key_exists($_GET['status'] ?? '', CAMPAIGN_STATUSES) ? $_GET['status'] : '';
+$campaigns = $form === null ? campaigns_all($f_status !== '' ? $f_status : null) : [];
+
+$inp  = 'width:100%;box-sizing:border-box;padding:.5rem .6rem;border:1px solid #cbd5e1;border-radius:6px;font:inherit;';
+$lbl  = 'display:block;font-weight:600;font-size:.9rem;margin:0 0 .3rem;';
+$card = 'background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:1.25rem;margin:0 0 1.25rem;';
+
+require_once $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/admin-header.php';
+?>
+
+<?php if ($form !== null): // ══════════════════ THE FORM ══════════════════ ?>
+<p style="margin:0 0 1rem;"><a href="/admin/campaigns.php">← Всички кампании</a></p>
+<h1 style="margin:0 0 1rem;font-size:1.4rem;"><?= $form['id'] ? 'Кампания: ' . h($form['title']) : 'Нова кампания' ?></h1>
+
+<?php if ($form_errors): ?>
+<div role="alert" tabindex="-1" id="campaignErrors" style="margin:0 0 1rem;padding:.9rem 1.1rem;border:2px solid #c0392b;border-radius:8px;background:#fdf0ef;color:#a93226;">
+  <strong>Кампанията не е запазена:</strong>
+  <ul style="margin:.4rem 0 0;padding-left:1.25rem;"><?php foreach ($form_errors as $e): ?><li><?= h($e) ?></li><?php endforeach; ?></ul>
+</div>
+<script>document.getElementById('campaignErrors').focus();</script>
+<?php endif; ?>
+
+<form method="post" id="campaignForm">
+  <?= csrf_field() ?>
+  <input type="hidden" name="action" value="save">
+  <input type="hidden" name="id" value="<?= $form['id'] ? (int) $form['id'] : '' ?>">
+
+  <div style="<?= $card ?>">
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:1rem;">
+      <div><label for="title" style="<?= $lbl ?>">Заглавие (BG) <span style="font-weight:400;color:#64748b;">— задължително</span></label>
+        <input id="title" name="title" required value="<?= h((string) $form['title']) ?>" style="<?= $inp ?>"></div>
+      <div><label for="title_en" style="<?= $lbl ?>">Заглавие (EN) <span style="font-weight:400;color:#64748b;">— по желание</span></label>
+        <input id="title_en" name="title_en" data-translate-from="title" value="<?= h((string) $form['title_en']) ?>" style="<?= $inp ?>"></div>
+      <div><label for="slug" style="<?= $lbl ?>">Адрес на страницата</label>
+        <div style="display:flex;align-items:center;gap:.25rem;"><span style="color:#64748b;white-space:nowrap;">/kampanii/</span>
+        <input id="slug" name="slug" required pattern="[a-z0-9\-]{2,80}" value="<?= h((string) $form['slug']) ?>" style="<?= $inp ?>" aria-describedby="slugHelp"></div>
+        <p id="slugHelp" style="margin:.3rem 0 0;font-size:.8rem;color:#64748b;">Попълва се сам от заглавието. Малки латински букви, цифри и тирета.</p></div>
+      <div><label for="status" style="<?= $lbl ?>">Състояние</label>
+        <select id="status" name="status" style="<?= $inp ?>">
+          <?php foreach (CAMPAIGN_STATUSES as $k => $l): ?><option value="<?= $k ?>"<?= $form['status'] === $k ? ' selected' : '' ?>><?= h($l) ?></option><?php endforeach; ?>
+        </select>
+        <p style="margin:.3rem 0 0;font-size:.8rem;color:#64748b;">„Чернова“ не се вижда на сайта. „Активна“ приема дарения. „Завършена“ се вижда, но без бутон „Дари“.</p></div>
+      <div><label for="goal_eur" style="<?= $lbl ?>">Цел (€)</label>
+        <input id="goal_eur" name="goal_eur" required inputmode="decimal" value="<?= h((string) $form['goal_eur']) ?>" style="<?= $inp ?>"></div>
+      <div><label for="end_date" style="<?= $lbl ?>">Крайна дата <span style="font-weight:400;color:#64748b;">— по желание</span></label>
+        <input id="end_date" type="date" name="end_date" value="<?= h((string) $form['end_date']) ?>" style="<?= $inp ?>">
+        <p style="margin:.3rem 0 0;font-size:.8rem;color:#64748b;">След тази дата кампанията спира да приема дарения.</p></div>
+    </div>
+  </div>
+
+  <div style="<?= $card ?>">
+    <label style="<?= $lbl ?>" for="image">Снимка <span style="font-weight:400;color:#64748b;">— по желание</span></label>
+    <div style="display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;">
+      <input id="image" name="image" value="<?= h((string) $form['image']) ?>" style="<?= $inp ?>flex:1 1 16rem;" readonly>
+      <button type="button" class="btn btn--outline" onclick="openMediaPicker(function (p) { document.getElementById('image').value = p; })">Избери от библиотека</button>
+      <button type="button" class="btn-link" onclick="document.getElementById('image').value = ''">Махни снимката</button>
+    </div>
+  </div>
+
+  <div style="<?= $card ?>">
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:1rem;">
+      <div><label for="text" style="<?= $lbl ?>">Текст (BG)</label>
+        <textarea id="text" name="text" rows="8" style="<?= $inp ?>"><?= h((string) $form['text']) ?></textarea></div>
+      <div><label for="text_en" style="<?= $lbl ?>">Текст (EN)</label>
+        <textarea id="text_en" name="text_en" rows="8" data-translate-from="text" style="<?= $inp ?>"><?= h((string) $form['text_en']) ?></textarea></div>
+    </div>
+  </div>
+
+  <div style="<?= $card ?>">
+    <h2 style="margin:0 0 .3rem;font-size:1.05rem;">Разходи, въведени ръчно</h2>
+    <p style="margin:0 0 1rem;font-size:.85rem;color:#64748b;">Показват се в „Виж разходите“ на страницата на кампанията, заедно с възстановените разходи на доброволци, отбелязани с тази кампания. Празните редове не се запазват.</p>
+    <div id="expRows">
+      <?php $rows = $form['expenses'] ?: [['date' => '', 'label' => '', 'label_en' => '', 'amount' => '']];
+      foreach ($rows as $i => $r): $uid = 'exp' . $i; ?>
+      <div class="exp-row" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:.5rem;align-items:start;padding:.6rem 0;border-bottom:1px solid #f1f5f9;">
+        <div><label style="<?= $lbl ?>font-size:.8rem;" for="<?= $uid ?>d">Дата</label><input id="<?= $uid ?>d" type="date" name="exp_date[]" value="<?= h((string) $r['date']) ?>" style="<?= $inp ?>"></div>
+        <div><label style="<?= $lbl ?>font-size:.8rem;" for="<?= $uid ?>l">За какво (BG)</label><input id="<?= $uid ?>l" name="exp_label[]" maxlength="255" value="<?= h((string) $r['label']) ?>" style="<?= $inp ?>"></div>
+        <div><label style="<?= $lbl ?>font-size:.8rem;" for="<?= $uid ?>e">За какво (EN)</label><input id="<?= $uid ?>e" name="exp_label_en[]" maxlength="255" data-translate-from="<?= $uid ?>l" value="<?= h((string) $r['label_en']) ?>" style="<?= $inp ?>"></div>
+        <div><label style="<?= $lbl ?>font-size:.8rem;" for="<?= $uid ?>a">Сума (€)</label><input id="<?= $uid ?>a" name="exp_amount[]" inputmode="decimal" value="<?= h((string) $r['amount']) ?>" style="<?= $inp ?>"></div>
+        <div><button type="button" class="btn-link" onclick="this.closest('.exp-row').remove()" style="color:#b91c1c;">Махни реда</button></div>
+      </div>
+      <?php endforeach; ?>
+    </div>
+    <p style="margin:.75rem 0 0;"><button type="button" class="btn btn--outline" id="addExpRow">+ Добави разход</button></p>
+  </div>
+
+  <p style="margin:0 0 2rem;"><button type="submit" class="btn btn--primary">Запази кампанията</button>
+    <?php if ($form['id'] && campaign_is_public($form)): ?>
+    <a href="<?= h(campaign_path($form, 'bg')) ?>" target="_blank" rel="noopener" style="margin-left:1rem;">Виж страницата ↗</a>
+    <?php endif; ?></p>
+</form>
+
+<script>
+tinymce.init(Object.assign({}, window._tinyBase, { selector: '#text, #text_en', min_height: 220 }));
+
+// The page address follows the title until it is typed by hand.
+(function () {
+  var title = document.getElementById('title'), slug = document.getElementById('slug');
+  var touched = slug.value !== '';
+  slug.addEventListener('input', function () { touched = true; });
+  title.addEventListener('input', function () {
+    if (touched) return;
+    slug.value = window.bgTransliterate(title.value).toLowerCase()   // admin/js/bg-translit.js, on every admin page
+      .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80);
+  });
+})();
+
+// Another expense row, with its own ids so labels and the translate button find it.
+(function () {
+  var n = 1000;
+  document.getElementById('addExpRow').addEventListener('click', function () {
+    var rows = document.getElementById('expRows');
+    var tpl = rows.querySelector('.exp-row');
+    var row = tpl.cloneNode(true);
+    var uid = 'exp' + (n++);
+    row.querySelectorAll('input').forEach(function (i) { i.value = ''; });
+    row.querySelectorAll('[id]').forEach(function (el) { el.id = uid + el.id.slice(-1); });
+    row.querySelectorAll('label[for]').forEach(function (el) { el.htmlFor = uid + el.htmlFor.slice(-1); });
+    var en = row.querySelector('[data-translate-from]');
+    en.setAttribute('data-translate-from', uid + 'l');
+    // The copied ✦ Translate button belongs to the first row; the footer script adds a working one.
+    if (en.nextElementSibling) en.nextElementSibling.remove();
+    rows.appendChild(row);
+    row.querySelector('input').focus();
+  });
+})();
+</script>
+
+<?php else: // ══════════════════ THE LIST ══════════════════ ?>
+<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:.75rem;margin:0 0 1rem;">
+  <h1 style="margin:0;font-size:1.4rem;">Кампании</h1>
+  <a class="btn btn--primary" href="/admin/campaigns.php?new=1">+ Нова кампания</a>
+</div>
+<p style="margin:0 0 1rem;color:#64748b;font-size:.9rem;">Всяка кампания има своя страница с цел, напредък, бутон „Дари“ и списък с разходите. Активните се показват и на началната страница.</p>
+
+<nav aria-label="Филтър по състояние" style="display:flex;flex-wrap:wrap;gap:.4rem;margin:0 0 1rem;">
+  <?php foreach (['' => 'Всички'] + ['active' => 'Активни', 'draft' => 'Чернови', 'completed' => 'Завършени'] as $k => $l): $on = $f_status === $k; ?>
+  <a href="/admin/campaigns.php<?= $k !== '' ? '?status=' . $k : '' ?>"<?= $on ? ' aria-current="page"' : '' ?>
+     style="padding:.35rem .8rem;border-radius:999px;text-decoration:none;border:1px solid <?= $on ? '#0f766e' : '#cbd5e1' ?>;background:<?= $on ? '#0f766e' : '#fff' ?>;color:<?= $on ? '#fff' : '#334155' ?>;"><?= h($l) ?></a>
+  <?php endforeach; ?>
+</nav>
+
+<?php if (!$campaigns): ?>
+<p style="<?= $card ?>">Няма кампании<?= $f_status !== '' ? ' в това състояние' : '' ?>. <a href="/admin/campaigns.php?new=1">Създай първата.</a></p>
+<?php else: ?>
+<div style="overflow-x:auto;background:#fff;border:1px solid #e2e8f0;border-radius:10px;">
+<table style="width:100%;border-collapse:collapse;font-size:.92rem;">
+  <thead><tr style="text-align:left;border-bottom:2px solid #e2e8f0;">
+    <th style="padding:.6rem;width:2rem;"><input type="checkbox" id="select-all" aria-label="Избери всички"></th>
+    <th style="padding:.6rem;">Кампания</th>
+    <th style="padding:.6rem;">Събрани / цел</th>
+    <th style="padding:.6rem;">Крайна дата</th>
+    <th style="padding:.6rem;">Състояние</th>
+    <th style="padding:.6rem;"><span class="sr-only">Действия</span></th>
+  </tr></thead>
+  <tbody>
+  <?php foreach ($campaigns as $c):
+      $raised  = campaign_raised((int) $c['id']);
+      $expired = $c['status'] === 'active' && !campaign_is_open($c);
+      [$badge, $fg, $bg] = $expired ? ['Активна, но изтекла', '#92400e', '#fef3c7']
+          : ['active' => ['Активна', '#065f46', '#d1fae5'], 'draft' => ['Чернова', '#475569', '#f1f5f9'], 'completed' => ['Завършена', '#1e3a8a', '#dbeafe']][$c['status']]; ?>
+    <tr style="border-bottom:1px solid #f1f5f9;">
+      <td style="padding:.6rem;"><input type="checkbox" class="row-cb" value="<?= (int) $c['id'] ?>" data-status="<?= h($c['status']) ?>" aria-label="Избери „<?= h($c['title']) ?>“"></td>
+      <td style="padding:.6rem;"><a href="/admin/campaigns.php?edit=<?= (int) $c['id'] ?>" style="font-weight:600;"><?= h($c['title']) ?></a>
+        <div style="font-size:.8rem;color:#64748b;">/kampanii/<?= h($c['slug']) ?>/</div></td>
+      <td style="padding:.6rem;white-space:nowrap;"><?= h(format_eur($raised)) ?> / <?= h(format_eur((float) $c['goal_eur'])) ?>
+        <div style="font-size:.8rem;color:#64748b;"><?= campaign_progress_pct($raised, (float) $c['goal_eur']) ?>%</div></td>
+      <td style="padding:.6rem;white-space:nowrap;"><?= $c['end_date'] ? h(date('d.m.Y', strtotime($c['end_date']))) : '—' ?></td>
+      <td style="padding:.6rem;"><span style="display:inline-block;padding:.15rem .55rem;border-radius:999px;font-size:.8rem;font-weight:600;color:<?= $fg ?>;background:<?= $bg ?>;"><?= h($badge) ?></span></td>
+      <td style="padding:.6rem;white-space:nowrap;">
+        <?php if (campaign_is_public($c)): ?><a href="<?= h(campaign_path($c, 'bg')) ?>" target="_blank" rel="noopener">Виж ↗</a> · <?php endif; ?>
+        <button type="button" class="btn-link" style="color:#b91c1c;" data-delete="<?= (int) $c['id'] ?>" data-title="<?= h($c['title']) ?>">Изтрий</button>
+      </td>
+    </tr>
+  <?php endforeach; ?>
+  </tbody>
+</table>
+</div>
+
+<div id="bulk-bar" style="position:fixed;bottom:0;left:0;right:0;background:#1a1a2e;color:#fff;padding:.9rem 1.25rem;display:flex;flex-wrap:wrap;align-items:center;gap:.6rem;transform:translateY(100%);transition:transform .2s ease;z-index:1000;box-shadow:0 -2px 8px rgba(0,0,0,.3);">
+  <span id="bulk-count" style="font-weight:500;">0 избрани</span>
+  <button type="button" class="btn btn--primary" data-bulk="active">Направи активни</button>
+  <button type="button" class="btn btn--outline" style="background:transparent;color:#fff;border-color:#fff;" data-bulk="completed">Отбележи като завършени</button>
+  <button type="button" class="btn btn--outline" style="background:transparent;color:#fff;border-color:#fff;" data-bulk="draft">Върни в чернова</button>
+  <button type="button" id="bulk-clear" class="btn-link" style="color:#cbd5e1;margin-left:auto;">✕ Изчисти</button>
+</div>
+
+<form id="form-bulk-status" method="post" style="display:none;">
+  <?= csrf_field() ?><input type="hidden" name="action" value="bulk_status"><input type="hidden" name="status" value="">
+  <input type="hidden" name="return_status" value="<?= h($f_status) ?>">
+</form>
+<form id="form-delete" method="post" style="display:none;">
+  <?= csrf_field() ?><input type="hidden" name="action" value="delete"><input type="hidden" name="id" value="">
+  <input type="hidden" name="return_status" value="<?= h($f_status) ?>">
+</form>
+
+<script>
+(function () {
+  var all = document.getElementById('select-all'), bar = document.getElementById('bulk-bar'), count = document.getElementById('bulk-count');
+  var boxes = function () { return Array.prototype.slice.call(document.querySelectorAll('.row-cb')); };
+  var picked = function () { return boxes().filter(function (b) { return b.checked; }); };
+  function update() {
+    var sel = picked();
+    count.textContent = sel.length + ' избрани';
+    bar.style.transform = sel.length ? 'translateY(0)' : 'translateY(100%)';
+    // Hide the button for the state every selected campaign is already in.
+    bar.querySelectorAll('[data-bulk]').forEach(function (btn) {
+      btn.hidden = sel.length > 0 && sel.every(function (b) { return b.dataset.status === btn.dataset.bulk; });
+    });
+    all.checked = sel.length > 0 && sel.length === boxes().length;
+  }
+  all.addEventListener('change', function () { boxes().forEach(function (b) { b.checked = all.checked; }); update(); });
+  boxes().forEach(function (b) { b.addEventListener('change', update); });
+  document.getElementById('bulk-clear').addEventListener('click', function () { boxes().forEach(function (b) { b.checked = false; }); update(); });
+  bar.querySelectorAll('[data-bulk]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var f = document.getElementById('form-bulk-status');
+      f.querySelectorAll('input[name="ids[]"]').forEach(function (i) { i.remove(); });
+      picked().forEach(function (b) { var i = document.createElement('input'); i.type = 'hidden'; i.name = 'ids[]'; i.value = b.value; f.appendChild(i); });
+      f.status.value = btn.dataset.bulk;
+      f.submit();
+    });
+  });
+  document.querySelectorAll('[data-delete]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      _adminConfirm('Да изтрия ли кампанията „' + btn.dataset.title + '“? Това не може да се върне.', 'Изтрий').then(function (ok) {
+        if (!ok) return;
+        var f = document.getElementById('form-delete');
+        f.id.value = btn.dataset.delete;
+        f.submit();
+      });
+    });
+  });
+})();
+</script>
+<?php endif; ?>
+<?php endif; ?>
+
+<?php require_once $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/admin-footer.php'; ?>

@@ -235,4 +235,12 @@ final class CampaignsDbTest extends TestCase
             }
         }
     }
+
+    public function testDeleteBlockedByTaggedVolunteerExpense(): void
+    {
+        $c = $this->makeCampaign();
+        $this->assertNull(campaign_delete_blocker($c));
+        $this->makeVolunteerExpense($c, 'submitted', 5.0, 'x');
+        $this->assertStringContainsString('разходи на доброволци', (string) campaign_delete_blocker($c));
+    }
 }
