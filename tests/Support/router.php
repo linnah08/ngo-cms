@@ -31,6 +31,8 @@ $rewrites = [
     '#^/en/projects/[^/]+/?$#' => '/en/projects/index.php',
     '#^/sabitiya/[^/]+/?$#'  => '/sabitiya/index.php',
     '#^/en/events/[^/]+/?$#' => '/en/events/index.php',
+    '#^/kampanii/[^/]+/?$#'     => '/kampanii/index.php',
+    '#^/en/campaigns/[^/]+/?$#' => '/en/campaigns/index.php',
 ];
 $target = '/errors/404.php';
 foreach ($rewrites as $pattern => $script) {
