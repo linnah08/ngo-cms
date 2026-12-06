@@ -141,6 +141,53 @@ function volunteer_report_create(PDO $pdo, int $volunteer_id, int $case_id, ?str
     return ['id' => (int) $pdo->lastInsertId(), 'number' => $number];
 }
 
+/**
+ * Delete a report made by mistake, with its expense rows and the receipt
+ * photos no other row uses. Only a report not yet paid (to be reimbursed, or
+ * cancelled): a reimbursed one is the record of money sent. Its number is not
+ * reused — the list simply skips it.
+ *
+ * @return array{ok:bool, message:string}
+ */
+function volunteer_report_delete(PDO $pdo, int $report_id): array
+{
+    $pdo->beginTransaction();
+    try {
+        $st = $pdo->prepare('SELECT id, number, status FROM volunteer_reports WHERE id = ? FOR UPDATE');
+        $st->execute([$report_id]);
+        $report = $st->fetch(PDO::FETCH_ASSOC);
+        if (!$report) {
+            $pdo->rollBack();
+            return ['ok' => false, 'message' => 'Този отчет вече не съществува. Презаредете страницата.'];
+        }
+        $label = volunteer_report_number_label((int) $report['number']);
+        if ($report['status'] === 'reimbursed') {
+            $pdo->rollBack();
+            return ['ok' => false, 'message' => 'Отчет № ' . $label . ' вече е възстановен и доброволецът е получил сумата — не може да се изтрие.'];
+        }
+        $ph = $pdo->prepare('SELECT DISTINCT photo_path FROM volunteer_expenses WHERE report_id = ?');
+        $ph->execute([$report_id]);
+        $photos = $ph->fetchAll(PDO::FETCH_COLUMN);
+        $pdo->prepare('DELETE FROM volunteer_expenses WHERE report_id = ?')->execute([$report_id]);
+        $pdo->prepare('DELETE FROM volunteer_reports WHERE id = ?')->execute([$report_id]);
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        throw $e;
+    }
+
+    // Files go only once the rows are gone for good, and only if nothing else uses them.
+    require_once __DIR__ . '/volunteer_receipts.php';
+    $used = $pdo->prepare('SELECT COUNT(*) FROM volunteer_expenses WHERE photo_path = ?');
+    foreach ($photos as $path) {
+        $used->execute([(string) $path]);
+        if ((int) $used->fetchColumn() > 0) continue;
+        $abs = volunteer_receipt_abs_path((string) $path);
+        if ($abs !== null) @unlink($abs);
+    }
+    return ['ok' => true, 'message' => 'Отчет № ' . $label . ' е изтрит заедно с редовете и снимките му.'];
+}
+
 function volunteer_report_number_label(int $number): string
 {
     return str_pad((string) $number, 3, '0', STR_PAD_LEFT);

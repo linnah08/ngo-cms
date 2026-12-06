@@ -365,6 +365,77 @@ final class AdminVolunteerExpensesHttpTest extends TestCase
         $this->assertSame('reimbursed', self::$pdo->query('SELECT status FROM volunteer_reports WHERE id = ' . $r['report'])->fetchColumn());
     }
 
+    public function test_delete_report_removes_it_its_rows_and_photo(): void
+    {
+        $tmp = tempnam(sys_get_temp_dir(), 'rd');
+        imagejpeg(imagecreatetruecolor(2, 2), $tmp);
+        $path = volunteer_receipt_store(['tmp_name' => $tmp, 'name' => 'b.jpg'], 2026);
+        self::$files[] = $tmp;
+        $r = $this->report(['3.00', '4.00'], 'Изтрит Т.', 150.0);
+        self::$pdo->prepare('UPDATE volunteer_expenses SET photo_path = ? WHERE report_id = ?')->execute([$path, $r['report']]);
+        $abs = dirname(__DIR__, 2) . '/' . $path;
+
+        $res = run_admin_page('admin/volunteer-expenses.php', ['action' => 'delete_report', 'report_id' => (string) $r['report'], 'return_report' => (string) $r['report']]);
+        $this->assertSame(302, $res['status'], $res['body']);
+        $this->assertFalse(self::$pdo->query('SELECT id FROM volunteer_reports WHERE id = ' . $r['report'])->fetchColumn());
+        $this->assertSame(0, (int) self::$pdo->query('SELECT COUNT(*) FROM volunteer_expenses WHERE report_id = ' . $r['report'])->fetchColumn());
+        $this->assertFileDoesNotExist($abs);
+        $this->assertSame(0.0, volunteer_case_spent(self::$pdo, $r['case']));
+        $this->assertStringContainsString('№ ' . volunteer_report_number_label($r['number']) . ' е изтрит', $this->messages($res, 'success'));
+    }
+
+    public function test_delete_report_keeps_a_photo_another_report_uses(): void
+    {
+        $tmp = tempnam(sys_get_temp_dir(), 'rd');
+        imagejpeg(imagecreatetruecolor(2, 2), $tmp);
+        $path = volunteer_receipt_store(['tmp_name' => $tmp, 'name' => 'b.jpg'], 2026);
+        self::$files[] = $tmp;
+        $a = $this->report(['3.00']);
+        $b = $this->report(['4.00']);
+        self::$pdo->prepare('UPDATE volunteer_expenses SET photo_path = ? WHERE report_id IN (?, ?)')->execute([$path, $a['report'], $b['report']]);
+        $abs = dirname(__DIR__, 2) . '/' . $path;
+        self::$files[] = $abs;
+
+        run_admin_page('admin/volunteer-expenses.php', ['action' => 'delete_report', 'report_id' => (string) $a['report']]);
+        $this->assertFalse(self::$pdo->query('SELECT id FROM volunteer_reports WHERE id = ' . $a['report'])->fetchColumn());
+        $this->assertFileExists($abs);
+    }
+
+    public function test_cancelled_report_can_be_deleted(): void
+    {
+        $r = $this->report(['5.00']);
+        run_admin_page('admin/volunteer-expenses.php', ['action' => 'cancel_report', 'report_id' => (string) $r['report']]);
+        $this->assertStringContainsString('value="delete_report"', $this->page(['report' => (string) $r['report']]));
+        run_admin_page('admin/volunteer-expenses.php', ['action' => 'delete_report', 'report_id' => (string) $r['report']]);
+        $this->assertFalse(self::$pdo->query('SELECT id FROM volunteer_reports WHERE id = ' . $r['report'])->fetchColumn());
+    }
+
+    public function test_reimbursed_report_cannot_be_deleted(): void
+    {
+        $r = $this->report(['10.00']);
+        volunteer_reports_mark_reimbursed(self::$pdo, [$r['report']], 0, false);
+        $this->assertStringNotContainsString('value="delete_report"', $this->page(['report' => (string) $r['report']]));
+        $res = run_admin_page('admin/volunteer-expenses.php', ['action' => 'delete_report', 'report_id' => (string) $r['report']]);
+        $this->assertSame('reimbursed', self::$pdo->query('SELECT status FROM volunteer_reports WHERE id = ' . $r['report'])->fetchColumn());
+        $this->assertSame(1, (int) self::$pdo->query('SELECT COUNT(*) FROM volunteer_expenses WHERE report_id = ' . $r['report'])->fetchColumn());
+        $this->assertStringContainsString('не може да се изтрие', $this->messages($res, 'error'));
+    }
+
+    public function test_delete_report_needs_csrf_and_an_admin(): void
+    {
+        $r = $this->report(['10.00']);
+        $this->assertSame(400, run_admin_page('admin/volunteer-expenses.php', ['action' => 'delete_report', 'report_id' => (string) $r['report']], ['csrf' => false])['status']);
+        $this->assertSame(403, run_admin_page('admin/volunteer-expenses.php', ['action' => 'delete_report', 'report_id' => (string) $r['report']], ['role' => 'author'])['status']);
+        $this->assertSame(302, run_admin_page('admin/volunteer-expenses.php', ['action' => 'delete_report', 'report_id' => (string) $r['report']], ['role' => null])['status']);
+        $this->assertSame('submitted', self::$pdo->query('SELECT status FROM volunteer_reports WHERE id = ' . $r['report'])->fetchColumn());
+    }
+
+    public function test_delete_unknown_report_says_so(): void
+    {
+        $res = run_admin_page('admin/volunteer-expenses.php', ['action' => 'delete_report', 'report_id' => '999999999']);
+        $this->assertStringContainsString('не съществува', $this->messages($res, 'error'));
+    }
+
     public function test_admin_adds_photos_to_a_report(): void
     {
         $r = $this->report([]);

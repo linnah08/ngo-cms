@@ -3,7 +3,8 @@
  * Admin → Разходи на доброволци: every report with its incoming number, the
  * expenses read from its receipt photos (correctable), the volunteer's IBAN
  * and the transfer reference; filters, and marking many reports reimbursed at
- * once. Module "volunteers".
+ * once, and deleting a report made by mistake (only while unpaid). Module
+ * "volunteers".
  */
 $page_title_admin = 'Разходи на доброволци';
 $active_nav       = 'volunteer-expenses';
@@ -56,6 +57,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
     } elseif ($action === 'edit_report_source') {
         volunteer_report_save_source($pdo, (int) ($_POST['report_id'] ?? 0));
+    } elseif ($action === 'delete_report') {
+        $res = volunteer_report_delete($pdo, (int) ($_POST['report_id'] ?? 0));
+        flash_set($res['ok'] ? 'success' : 'error', $res['message']);
+        $_POST['return_report'] = '';   // the report is gone: don't come back filtered to it
     } elseif ($action === 'cancel_report' || $action === 'add_photos') {
         $rid = (int) ($_POST['report_id'] ?? 0);
         $st = $pdo->prepare('SELECT * FROM volunteer_reports WHERE id = ?');
@@ -389,8 +394,9 @@ $read_badge = [
     </tbody>
   </table>
   </div>
-  <?php if ($open): ?>
+  <?php if (!$done): ?>
   <div style="display:flex;flex-wrap:wrap;gap:.75rem 1.5rem;align-items:end;margin-top:.9rem;padding-top:.9rem;border-top:1px solid #f1f5f9;">
+    <?php if ($open): ?>
     <form method="post" enctype="multipart/form-data" style="display:flex;flex-wrap:wrap;gap:.5rem;align-items:end;margin:0;">
       <?= csrf_field() ?><input type="hidden" name="action" value="add_photos"><input type="hidden" name="report_id" value="<?= (int) $r['id'] ?>">
       <input type="hidden" name="return_report" value="<?= (int) $r['id'] ?>">
@@ -404,6 +410,14 @@ $read_badge = [
         <input type="hidden" name="return_<?= $k ?>" value="<?= h((string) $val) ?>">
       <?php endforeach; ?>
       <button type="submit" style="<?= $btn2 ?>color:#9b2c1f;" data-confirm="Отчет № <?= h($label) ?> ще бъде анулиран: номерът остава, но не се плаща и не се брои в лимита. Това не може да се върне." data-confirm-ok="Анулирай">Анулирай отчета</button>
+    </form>
+    <?php endif; ?>
+    <form method="post" style="margin:0<?= $open ? '' : ' 0 0 auto' ?>;">
+      <?= csrf_field() ?><input type="hidden" name="action" value="delete_report"><input type="hidden" name="report_id" value="<?= (int) $r['id'] ?>">
+      <?php foreach (['status' => $f_status, 'case' => $f_case ?: '', 'volunteer' => $f_vol ?: ''] as $k => $val): ?>
+        <input type="hidden" name="return_<?= $k ?>" value="<?= h((string) $val) ?>">
+      <?php endforeach; ?>
+      <button type="submit" style="<?= $btn2 ?>color:#9b2c1f;" data-confirm="Отчет № <?= h($label) ?> ще бъде изтрит напълно — заедно с редовете и снимките на бележките. Номерът му няма да се използва отново. Това не може да се върне." data-confirm-ok="Изтрий">Изтрий отчета</button>
     </form>
   </div>
   <?php endif; ?>
