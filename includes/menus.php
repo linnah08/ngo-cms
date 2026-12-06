@@ -28,7 +28,8 @@ function path_map_builtin(): array
         '/checkout'                  => '/en/checkout',
         '/donation'                  => '/en/donation',
         '/campaign'                  => '/en/campaign',
-        '/sabitiya'                  => '/en/events',
+        '/kampanii'                  => '/en/campaigns',
+        '/sabitiya'                => '/en/events',
         '/politika-za-poveritelnost' => '/en/privacy-policy',
         '/politika-za-biskvitki'     => '/en/cookie-policy',
         '/pravna-informaciya'        => '/en/legal',
@@ -36,10 +37,10 @@ function path_map_builtin(): array
         '/finansovi-otcheti'         => '/en/financial-reports',
         '/'                          => '/en',
     ];
-    // Campaign module off: the /campaign pair does not exist, so it must not
-    // take part in longest-match path switching either.
+    // Campaign module off: the /campaign and /kampanii pairs do not exist, so
+    // they must not take part in longest-match path switching either.
     if (function_exists('feature_enabled') && !feature_enabled('campaign')) {
-        unset($map['/campaign']);
+        unset($map['/campaign'], $map['/kampanii']);
     }
     if (function_exists('feature_enabled') && !feature_enabled('events')) {
         unset($map['/sabitiya']);

@@ -69,6 +69,18 @@ final class MenuPairsTest extends TestCase
         $this->assertSame('/en/nyakakva/', path_bg_to_en('/nyakakva/'), 'the switcher still prefixes unknown pages');
     }
 
+    public function testLanguageSwitcherPairsTheCampaignsPages(): void
+    {
+        // The list and every campaign: /kampanii/ ↔ /en/campaigns/ (a campaign keeps its slug).
+        $this->assertSame('/en/campaigns/', path_bg_to_en('/kampanii/'));
+        $this->assertSame('/kampanii/', path_en_to_bg('/en/campaigns/'));
+        $this->assertSame('/en/campaigns/za-uchilishte/', path_bg_to_en('/kampanii/za-uchilishte/'));
+        $this->assertSame('/kampanii/za-uchilishte/', path_en_to_bg('/en/campaigns/za-uchilishte/'));
+        // The single-campaign page next to it keeps its own pair.
+        $this->assertSame('/en/campaign/', path_bg_to_en('/campaign/'));
+        $this->assertSame('/campaign/', path_en_to_bg('/en/campaign/'));
+    }
+
     public function testKnownPageNamesComeFromTheSiteStrings(): void
     {
         $this->assertSame(t_or('nav.contacts', '', '', 'en'), menu_known_label_en('Контакти'));
