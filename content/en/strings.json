@@ -528,5 +528,6 @@
   "campaigns.none": "There are no campaigns right now.",
   "campaigns.completed_heading": "Completed campaigns",
   "home.campaigns.title": "Campaigns",
-  "home.campaigns.all": "All campaigns →"
+  "home.campaigns.all": "All campaigns →",
+  "home.campaigns.read_more": "Read more"
 }

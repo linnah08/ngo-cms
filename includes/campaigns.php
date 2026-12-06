@@ -352,6 +352,24 @@ function campaign_text_html(array $c, string $lang): string
     return $lang === 'en' && trim(strip_tags((string) $c['text_en'])) !== '' ? (string) $c['text_en'] : (string) $c['text'];
 }
 
+/**
+ * The campaign text as plain text, cut to about $max characters at a word
+ * boundary, with „…“ when cut. Headings are left out (they would run into the
+ * sentence after them); other block tags become spaces so paragraphs and list
+ * items don't run together.
+ */
+function campaign_excerpt(array $c, string $lang, int $max = 300): string
+{
+    $html = preg_replace('~<h([1-6])\b[^>]*>.*?</h\1\s*>~is', ' ', campaign_text_html($c, $lang));
+    $html = preg_replace('~<(?:br|/p|/li|/div|/blockquote)\b[^>]*>~i', ' ', (string) $html);
+    $text = trim(preg_replace('/[\s\x{00A0}]+/u', ' ', html_entity_decode(strip_tags((string) $html), ENT_QUOTES | ENT_HTML5, 'UTF-8')));
+    if (mb_strlen($text) <= $max) return $text;
+    $cut = mb_substr($text, 0, $max + 1);
+    $sp  = mb_strrpos($cut, ' ');
+    $cut = $sp !== false && $sp > $max * 0.6 ? mb_substr($cut, 0, $sp) : mb_substr($text, 0, $max);
+    return rtrim($cut, " \t,;:.-–—") . '…';
+}
+
 function campaign_path(array $c, string $lang): string
 {
     return ($lang === 'en' ? '/en/campaigns/' : '/kampanii/') . rawurlencode((string) $c['slug']) . '/';

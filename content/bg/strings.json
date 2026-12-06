@@ -528,5 +528,6 @@
   "campaigns.none": "В момента няма кампании.",
   "campaigns.completed_heading": "Завършени кампании",
   "home.campaigns.title": "Кампании",
-  "home.campaigns.all": "Всички кампании →"
+  "home.campaigns.all": "Всички кампании →",
+  "home.campaigns.read_more": "Прочети повече"
 }
