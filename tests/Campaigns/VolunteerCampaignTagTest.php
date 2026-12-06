@@ -63,6 +63,12 @@ final class VolunteerCampaignTagTest extends TestCase
         $this->assertNotContains("campaign:$other", $values);
         $this->assertSame("campaign:$done", volunteer_funding_value(['funding_source' => 'campaign', 'campaign_id' => $done]));
         $this->assertSame('bazaar', volunteer_funding_value(['funding_source' => 'bazaar', 'campaign_id' => null]));
+        $this->assertSame('bazaar', volunteer_report_funding_value([['funding_source' => 'bazaar'], ['funding_source' => 'bazaar']]));
+        $this->assertSame('', volunteer_report_funding_value([]));
+        $this->assertSame('', volunteer_report_funding_value([['funding_source' => null]]));
+        $this->assertNull(volunteer_report_funding_value([['funding_source' => 'bazaar'], ['funding_source' => null]]));
+        $this->assertNull(volunteer_report_funding_value([
+            ['funding_source' => 'campaign', 'campaign_id' => 1], ['funding_source' => 'campaign', 'campaign_id' => 2]]));
     }
 
     public function testAdminPageUsesTheHelpers(): void
@@ -70,6 +76,6 @@ final class VolunteerCampaignTagTest extends TestCase
         $src = (string) file_get_contents($_SERVER['DOCUMENT_ROOT'] . '/admin/volunteer-expenses.php');
         $this->assertStringContainsString('volunteer_funding_parse(', $src);
         $this->assertStringContainsString('volunteer_funding_options(', $src);
-        $this->assertStringContainsString('campaign_id = ?', $src);
+        $this->assertStringContainsString('volunteer_report_set_funding(', $src);
     }
 }

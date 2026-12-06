@@ -404,3 +404,22 @@ function volunteer_funding_parse(string $value): ?array
     require_once __DIR__ . '/campaigns.php';
     return campaign_by_id((int) $m[1]) ? ['source' => 'campaign', 'campaign_id' => (int) $m[1]] : null;
 }
+
+/**
+ * Where one report's money came from: the dropdown value all its rows share,
+ * '' when none is set (or the report has no rows), or null when the rows were
+ * tagged differently (from before the source was chosen per report).
+ */
+function volunteer_report_funding_value(array $rows): ?string
+{
+    $values = array_unique(array_map('volunteer_funding_value', $rows));
+    if (!$values) return '';
+    return count($values) === 1 ? reset($values) : null;
+}
+
+/** Set one source on every row of a report — the money for a report comes from one place. */
+function volunteer_report_set_funding(PDO $pdo, int $reportId, array $funding): void
+{
+    $pdo->prepare('UPDATE volunteer_expenses SET funding_source = ?, campaign_id = ? WHERE report_id = ?')
+        ->execute([$funding['source'], $funding['campaign_id'], $reportId]);
+}
