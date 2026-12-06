@@ -71,6 +71,7 @@ final class MenuPairsTest extends TestCase
 
     public function testLanguageSwitcherPairsTheCampaignsPages(): void
     {
+        skip_unless_modules_on('campaign');   // with the module off the pairs are dropped on purpose
         // The list and every campaign: /kampanii/ ↔ /en/campaigns/ (a campaign keeps its slug).
         $this->assertSame('/en/campaigns/', path_bg_to_en('/kampanii/'));
         $this->assertSame('/kampanii/', path_en_to_bg('/en/campaigns/'));
