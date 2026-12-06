@@ -526,5 +526,7 @@
   "campaigns.title": "Кампании",
   "campaigns.description": "Кампаниите ни за набиране на средства — колко е събрано и за какво са похарчени парите.",
   "campaigns.none": "В момента няма кампании.",
-  "campaigns.completed_heading": "Завършени кампании"
+  "campaigns.completed_heading": "Завършени кампании",
+  "home.campaigns.title": "Кампании",
+  "home.campaigns.all": "Всички кампании →"
 }

@@ -112,10 +112,10 @@ final class EditModeCoverageTest extends TestCase
     {
         $paths = [
             '/', '/za-nas/', '/proekti/', '/kak-da-pomogna/', '/kontakti/', '/magazin/', '/donation/',
-            '/campaign/', '/novini/', '/finansovi-otcheti/', '/sabitiya/',
+            '/campaign/', '/kampanii/', '/novini/', '/finansovi-otcheti/', '/sabitiya/',
             '/politika-za-poveritelnost/', '/politika-za-biskvitki/', '/usloviya/', '/pravna-informaciya/',
             '/en/', '/en/about/', '/en/projects/', '/en/how-to-help/', '/en/contacts/', '/en/shop/', '/en/donation/',
-            '/en/campaign/', '/en/news/', '/en/financial-reports/', '/en/events/',
+            '/en/campaign/', '/en/campaigns/', '/en/news/', '/en/financial-reports/', '/en/events/',
             '/en/privacy-policy/', '/en/cookie-policy/', '/en/terms/', '/en/legal/',
             // One of each detail page, from the content seeded above.
             '/novini/' . self::SLUG . '/', '/en/news/' . self::SLUG . '/',

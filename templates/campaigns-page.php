@@ -15,7 +15,6 @@ module_public_guard('campaign');
 
 $_cp_en   = $lang === 'en';
 $_cp_list = $_cp_en ? '/en/campaigns/' : '/kampanii/';
-$_cp_back = t_or('campaigns.back', '← Всички кампании', '← All campaigns', $lang);
 
 // /kampanii/SLUG/ → segment 1; /en/campaigns/SLUG/ → segment 2.
 $_cp_parts = explode('/', trim((string) strtok($_SERVER['REQUEST_URI'] ?? '/', '?'), '/'));
@@ -30,7 +29,7 @@ if ($_cp_slug !== '') {
         $page_title = $_cp_en ? 'Page not found' : 'Страницата не е намерена';
         require $_SERVER['DOCUMENT_ROOT'] . '/templates/header.php';
         echo '<section class="section"><div class="container"><h1>404 — ' . h($page_title) . '</h1><p><a href="' . $_cp_list . '">'
-            . h($_cp_back) . '</a></p></div></section>';
+            . te('campaigns.back', '← Всички кампании', '← All campaigns', $lang) . '</a></p></div></section>';
         require $_SERVER['DOCUMENT_ROOT'] . '/templates/footer.php';
         return;
     }
@@ -49,10 +48,10 @@ if ($_cp_slug !== '') {
     require $_SERVER['DOCUMENT_ROOT'] . '/templates/header.php';
 ?>
 
-<article>
+<article<?= cms_admin(['Кампании', '/admin/campaigns.php?edit=' . (int) $campaign['id']]) ?>>
   <section class="section">
     <div class="container container--narrow" style="max-width:760px;">
-      <p style="margin:0 0 1.5rem;"><a href="<?= $_cp_list ?>" style="font-size:.85rem;color:var(--text-muted);"><?= h($_cp_back) ?></a></p>
+      <p style="margin:0 0 1.5rem;"><a href="<?= $_cp_list ?>" style="font-size:.85rem;color:var(--text-muted);"><?= te('campaigns.back', '← Всички кампании', '← All campaigns', $lang) ?></a></p>
 
       <?php if ($campaign['image'] !== ''): ?>
       <img src="<?= h($campaign['image']) ?>" alt="" style="display:block;width:100%;height:auto;max-height:420px;object-fit:cover;border-radius:var(--radius-lg,12px);margin:0 0 1.5rem;">
@@ -60,24 +59,24 @@ if ($_cp_slug !== '') {
 
       <h1 style="margin:0 0 .5rem;"><?= h($_cp_title) ?></h1>
       <?php if (!$_cp_open): ?>
-      <p style="margin:0 0 1rem;"><span style="display:inline-block;padding:.15rem .6rem;border-radius:999px;background:#e8ecef;color:#3d4a52;font-size:.85rem;font-weight:600;"><?= h(t_or('campaigns.completed', 'Завършена', 'Completed', $lang)) ?></span></p>
+      <p style="margin:0 0 1rem;"><span style="display:inline-block;padding:.15rem .6rem;border-radius:999px;background:#e8ecef;color:#3d4a52;font-size:.85rem;font-weight:600;"><?= te('campaigns.completed', 'Завършена', 'Completed', $lang) ?></span></p>
       <?php elseif (!empty($campaign['end_date'])): ?>
-      <p style="margin:0 0 1rem;color:var(--text-muted);font-size:.9rem;"><?= h(t_or('campaigns.until', 'До {date}', 'Until {date}', $lang, ['date' => date('d.m.Y', strtotime($campaign['end_date']))])) ?></p>
+      <p style="margin:0 0 1rem;color:var(--text-muted);font-size:.9rem;"><?= te('campaigns.until', 'До {date}', 'Until {date}', $lang, ['date' => date('d.m.Y', strtotime($campaign['end_date']))]) ?></p>
       <?php endif; ?>
 
       <div style="margin:1.25rem 0 1.5rem;padding:1.25rem;border-radius:var(--radius-lg,12px);background:#f5f8f7;">
         <?= campaign_progress_html($campaign, $_cp_raised, $lang) ?>
         <?php if ($_cp_open): ?>
-        <p style="margin:1rem 0 0;"><a class="btn btn--primary" href="<?= h(campaign_donate_path($campaign, $lang)) ?>" style="display:inline-block;"><?= h(t_or('campaigns.donate', 'Дари', 'Donate', $lang)) ?></a></p>
+        <p style="margin:1rem 0 0;"><a class="btn btn--primary" href="<?= h(campaign_donate_path($campaign, $lang)) ?>" style="display:inline-block;"><?= te('campaigns.donate', 'Дари', 'Donate', $lang) ?></a></p>
         <?php endif; ?>
       </div>
 
       <div class="rich-text"><?= campaign_text_html($campaign, $lang) ?></div>
 
       <details style="margin:2rem 0 0;border:1px solid #dfe5e3;border-radius:var(--radius,8px);padding:.75rem 1rem;">
-        <summary style="cursor:pointer;font-weight:600;"><?= h(t_or('campaigns.expenses', 'Виж разходите', 'See the expenses', $lang)) ?><?= $_cp_expenses ? ' (' . h(format_eur($_cp_spent)) . ')' : '' ?></summary>
+        <summary style="cursor:pointer;font-weight:600;"><?= te('campaigns.expenses', 'Виж разходите', 'See the expenses', $lang) ?><?= $_cp_expenses ? ' (' . h(format_eur($_cp_spent)) . ')' : '' ?></summary>
         <?php if (!$_cp_expenses): ?>
-        <p style="margin:.75rem 0 0;color:var(--text-muted);"><?= h(t_or('campaigns.expenses_none', 'Все още няма разходи.', 'No expenses yet.', $lang)) ?></p>
+        <p style="margin:.75rem 0 0;color:var(--text-muted);"><?= te('campaigns.expenses_none', 'Все още няма разходи.', 'No expenses yet.', $lang) ?></p>
         <?php else: ?>
         <ul style="list-style:none;margin:.75rem 0 0;padding:0;">
           <?php foreach ($_cp_expenses as $_e): ?>
@@ -88,7 +87,7 @@ if ($_cp_slug !== '') {
           </li>
           <?php endforeach; ?>
           <li style="display:flex;padding:.6rem 0 0;font-weight:700;">
-            <span><?= h(t_or('campaigns.expenses_total', 'Общо', 'Total', $lang)) ?></span>
+            <span><?= te('campaigns.expenses_total', 'Общо', 'Total', $lang) ?></span>
             <span style="margin-left:auto;font-variant-numeric:tabular-nums;"><?= h(format_eur($_cp_spent)) ?></span>
           </li>
         </ul>
@@ -118,17 +117,17 @@ require $_SERVER['DOCUMENT_ROOT'] . '/templates/header.php';
 
 <section class="section">
   <div class="container">
-    <h1 style="margin:0 0 1.5rem;"><?= h($page_title) ?></h1>
+    <h1 style="margin:0 0 1.5rem;"><?= te('campaigns.title', 'Кампании', 'Campaigns', $lang) ?></h1>
 
     <?php if (!$_cp_all): ?>
-    <p><?= h(t_or('campaigns.none', 'В момента няма кампании.', 'There are no campaigns right now.', $lang)) ?></p>
+    <p><?= te('campaigns.none', 'В момента няма кампании.', 'There are no campaigns right now.', $lang) ?></p>
     <?php endif; ?>
 
     <?php foreach ($_cp_groups as $_g => $_list): if (!$_list) continue; ?>
     <?php if ($_g === 'done'): ?>
-    <h2 style="margin:2.5rem 0 1rem;font-size:1.25rem;"><?= h(t_or('campaigns.completed_heading', 'Завършени кампании', 'Completed campaigns', $lang)) ?></h2>
+    <h2 style="margin:2.5rem 0 1rem;font-size:1.25rem;"><?= te('campaigns.completed_heading', 'Завършени кампании', 'Completed campaigns', $lang) ?></h2>
     <?php endif; ?>
-    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,280px),1fr));gap:1.5rem;">
+    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,280px),1fr));gap:1.5rem;"<?= cms_admin(['Кампании', '/admin/campaigns.php']) ?>>
       <?php foreach ($_list as $_c): ?>
       <a href="<?= h(campaign_path($_c, $lang)) ?>" style="display:flex;flex-direction:column;text-decoration:none;color:inherit;background:#fff;border:1px solid #e3e8e6;border-radius:var(--radius-lg,12px);overflow:hidden;">
         <?php if ($_c['image'] !== ''): ?>
@@ -138,7 +137,7 @@ require $_SERVER['DOCUMENT_ROOT'] . '/templates/header.php';
           <strong style="display:block;font-size:1.1rem;margin:0 0 .75rem;"><?= h(campaign_title($_c, $lang)) ?></strong>
           <?= campaign_progress_html($_c, campaign_raised((int) $_c['id']), $lang, true) ?>
           <?php if ($_g === 'done'): ?>
-          <span style="display:inline-block;margin-top:.6rem;padding:.1rem .55rem;border-radius:999px;background:#e8ecef;color:#3d4a52;font-size:.8rem;font-weight:600;"><?= h(t_or('campaigns.completed', 'Завършена', 'Completed', $lang)) ?></span>
+          <span style="display:inline-block;margin-top:.6rem;padding:.1rem .55rem;border-radius:999px;background:#e8ecef;color:#3d4a52;font-size:.8rem;font-weight:600;"><?= te('campaigns.completed', 'Завършена', 'Completed', $lang) ?></span>
           <?php endif; ?>
         </span>
       </a>

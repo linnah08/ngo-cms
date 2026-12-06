@@ -526,5 +526,7 @@
   "campaigns.title": "Campaigns",
   "campaigns.description": "Our fundraising campaigns — how much has been raised and what the money was spent on.",
   "campaigns.none": "There are no campaigns right now.",
-  "campaigns.completed_heading": "Completed campaigns"
+  "campaigns.completed_heading": "Completed campaigns",
+  "home.campaigns.title": "Campaigns",
+  "home.campaigns.all": "All campaigns →"
 }

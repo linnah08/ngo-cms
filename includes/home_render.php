@@ -167,7 +167,7 @@ function home_context(array $doc, string $lang): array {
     }
     $ctx = ['impact' => [], 'centres' => [], 'partners' => [], 'articles' => [],
             'featured_products' => [], 'variant_images' => [], 'variant_stock' => [], 'variant_single' => [],
-            'campaign' => [], 'campaign_url' => ''];
+            'campaign' => [], 'campaign_url' => '', 'campaigns' => []];
     if (isset($on['products'])) {
         require_once ROOT_PATH . '/admin/includes/db.php';
         require_once ROOT_PATH . '/includes/products.php';
@@ -185,6 +185,11 @@ function home_context(array $doc, string $lang): array {
         $ctx['articles'] = get_articles($lang, ($on['news']['fields']['count'] ?? '3') === '6' ? 6 : 3);
     }
     if (isset($on['campaign']) && feature_enabled('campaign')) {
+        // Every open campaign gets a card; the old single block is the fallback.
+        require_once ROOT_PATH . '/includes/campaigns.php';
+        foreach (campaigns_all() as $c) {
+            if (campaign_is_open($c)) $ctx['campaigns'][] = $c + ['raised' => campaign_raised((int) $c['id'])];
+        }
         $ctx['campaign_url'] = setting_get('campaign_url');
         $ctx['campaign']     = load_json(CONTENT_PATH . '/pages.json')['campaign'] ?? [];
     }
