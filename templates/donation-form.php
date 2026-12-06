@@ -34,6 +34,8 @@ $_don      = donation_form_state();
 $_don_old  = $_don['old'];
 $_don_val  = static fn (string $f): string => h($_don_old[$f] ?? '');
 $_don_company = ($_don_old['donor_type'] ?? '') === 'company';
+// From a campaign's „Дари“ button (?campaign=<slug>), kept across a rejected submission.
+$_don_campaign = donation_campaign_from_request(['campaign' => $_GET['campaign'] ?? ($_don_old['campaign'] ?? '')], $lang);
 $_donation_pay_default = isset($_donation_pay_methods[$_don_old['payment_method'] ?? ''])
     ? $_don_old['payment_method']
     : array_key_first($_donation_pay_methods);
@@ -44,6 +46,17 @@ $_donation_pay_default = isset($_donation_pay_methods[$_don_old['payment_method'
       style="max-width:520px;margin:0 auto;background:#fff;color:var(--text,#1a1916);padding:2rem;border-radius:var(--radius-lg);">
   <?= csrf_field() ?>
   <input type="hidden" name="_lang" value="<?= h($lang) ?>">
+  <?php if ($_don_campaign['campaign']): $_dc = $_don_campaign['campaign']; ?>
+  <input type="hidden" name="campaign" value="<?= h($_dc['slug']) ?>">
+  <p style="margin:0 0 1.25rem;padding:.8rem 1rem;border-radius:var(--radius);background:#eef6f5;font-size:.95rem;">
+    <?= h(t_or('donation.campaign.for', 'Даряваш за:', 'You are donating to:', $lang)) ?>
+    <strong><?= h($lang === 'en' && $_dc['title_en'] !== '' ? $_dc['title_en'] : $_dc['title']) ?></strong>
+  </p>
+  <?php elseif ($_don_campaign['notice'] !== ''): ?>
+  <p role="status" style="margin:0 0 1.25rem;padding:.8rem 1rem;border:2px solid #b7791f;border-radius:var(--radius);background:#fff8e6;color:#744210;font-size:.95rem;">
+    <?= h($_don_campaign['notice']) ?>
+  </p>
+  <?php endif; ?>
 
   <?php if ($_don['errors']): ?>
   <div id="donationErrors" role="alert" tabindex="-1"
@@ -60,7 +73,7 @@ $_donation_pay_default = isset($_donation_pay_methods[$_don_old['payment_method'
   <script>document.getElementById('donationErrors').focus();</script>
   <?php endif; ?>
 
-  <?php $_dr_selected = $_don_old['donation_recipient'] ?? null; require $_SERVER['DOCUMENT_ROOT'] . '/templates/donation-recipients.php'; ?>
+  <?php if (!$_don_campaign['campaign']) { $_dr_selected = $_don_old['donation_recipient'] ?? null; require $_SERVER['DOCUMENT_ROOT'] . '/templates/donation-recipients.php'; } ?>
 
   <div class="form-group">
     <label for="donAmount" style="font-weight:600;font-size:.875rem;">

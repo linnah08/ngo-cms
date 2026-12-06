@@ -511,5 +511,7 @@
   "cart.noreminder.home": "Back to the home page",
   "cart.notice.pledge": "You started supporting {campaign}.",
   "cart.notice.finish": "Finish",
-  "cart.notice.dismiss": "Dismiss this message"
+  "cart.notice.dismiss": "Dismiss this message",
+  "donation.campaign.ended": "This campaign has ended — your donation will support the general work of the organisation.",
+  "donation.campaign.for": "You are donating to:"
 }

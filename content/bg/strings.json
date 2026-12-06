@@ -511,5 +511,7 @@
   "cart.noreminder.home": "Към началната страница",
   "cart.notice.pledge": "Започнахте да подкрепите „{campaign}“.",
   "cart.notice.finish": "Довършете",
-  "cart.notice.dismiss": "Скрий съобщението"
+  "cart.notice.dismiss": "Скрий съобщението",
+  "donation.campaign.ended": "Тази кампания вече е приключила — дарението ти ще отиде за общата дейност на организацията.",
+  "donation.campaign.for": "Даряваш за:"
 }

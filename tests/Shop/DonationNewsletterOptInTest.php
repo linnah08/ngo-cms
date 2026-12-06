@@ -109,7 +109,7 @@ final class DonationNewsletterOptInTest extends TestCase
 
         $checkout = (string) file_get_contents("$root/donation/checkout.php");
         $this->assertStringContainsString('newsletter_donation_consent($_POST)', $checkout);
-        $this->assertStringContainsString('invoice_data,consents)', $checkout, 'the choice is stored with the donation');
+        $this->assertStringContainsString('invoice_data,consents,campaign_id)', $checkout, 'the choice is stored with the donation');
         $this->assertStringNotContainsString('newsletter_subscribe(', $checkout, 'nobody is signed up before paying');
 
         $this->assertStringContainsString('newsletter_subscribe_paid_donation($order)', (string) file_get_contents("$root/includes/payment/process_payment.php"));

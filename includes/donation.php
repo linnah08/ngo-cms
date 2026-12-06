@@ -117,7 +117,7 @@ function donation_validate(float $amount, string $name, string $email, string $d
 /** Form fields kept after a failed submission, so the donor doesn't type them again. */
 const DONATION_FORM_FIELDS = [
     'amount', 'donor_name', 'donor_email', 'donation_message', 'donor_type',
-    'invoice_company', 'invoice_eik', 'invoice_vat', 'payment_method', 'donation_recipient',
+    'invoice_company', 'invoice_eik', 'invoice_vat', 'payment_method', 'donation_recipient', 'campaign',
     'nl_topics', 'nl_optin',
 ];
 
@@ -148,4 +148,26 @@ function donation_form_state(): array {
         'errors' => is_array($state['errors'] ?? null) ? $state['errors'] : [],
         'old'    => is_array($state['old'] ?? null) ? $state['old'] : [],
     ];
+}
+
+/**
+ * The campaign a donation is for, from the form (?campaign=<slug> on the page,
+ * a hidden `campaign` field on the POST). Only the slug is read, then checked:
+ * a campaign that has ended, is a draft or doesn't exist is not tagged, and
+ * the donor is told so — the donation still goes to the organisation.
+ *
+ * @return array{campaign: ?array, notice: string}
+ */
+function donation_campaign_from_request(array $src, string $lang): array {
+    $slug = $src['campaign'] ?? '';
+    if (!is_string($slug) || ($slug = trim($slug)) === '' || !feature_enabled('campaign')) {
+        return ['campaign' => null, 'notice' => ''];
+    }
+    require_once __DIR__ . '/campaigns.php';
+    $c = preg_match('/^[a-z0-9-]{2,80}$/', $slug) ? campaign_by_slug($slug) : null;
+    if ($c !== null && campaign_is_open($c)) {
+        return ['campaign' => $c, 'notice' => ''];
+    }
+    $notice = t_or('donation.campaign.ended', 'Тази кампания вече е приключила — дарението ти ще отиде за общата дейност на организацията.', 'This campaign has ended — your donation will support the general work of the organisation.', $lang);
+    return ['campaign' => null, 'notice' => $notice];
 }
