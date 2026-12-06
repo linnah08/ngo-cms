@@ -88,7 +88,10 @@ function volunteer_page_process(PDO $pdo, string $lang): array
         if (empty($vol['iban'])) {
             $old['iban'] = trim((string) ($_POST['iban'] ?? ''));
             $iban = volunteer_iban_normalize($old['iban']);
-            if ($iban === null) {
+            if ($old['iban'] === '') {
+                $errors[] = volunteer_page_t($lang, 'Напиши своя IBAN — без него не можем да ти върнем парите.',
+                    'Write your IBAN — without it we cannot pay you back.');
+            } elseif ($iban === null) {
                 $errors[] = volunteer_page_t($lang, 'Провери IBAN-а — изглежда има грешка в него. Препиши го от банковото приложение.',
                     'Please check your IBAN — it seems to have a mistake. Copy it from your banking app.');
             }
@@ -229,6 +232,12 @@ function volunteer_page_render(array $v, string $lang): void
     $card = 'background:#fff;border:1px solid #e5e0d8;border-radius:12px;padding:1.25rem;margin:0 0 1.25rem;';
     $label = 'display:block;font-weight:600;margin:0 0 .4rem;';
     $input = 'display:block;width:100%;box-sizing:border-box;min-height:48px;padding:.6rem .75rem;border:1px solid #b9b2a8;border-radius:8px;font-size:1rem;background:#fff;';
+    // Required is said in words, not by colour or a bare asterisk.
+    $req = ' <span style="font-weight:400;">(' . h($t('задължително', 'required')) . ')</span>';
+    // Each required field's own message slot: filled by the script below instead of the
+    // browser's bubble, which disappears after a second; it stays until the field is fixed.
+    $err = static fn(string $id, string $msg): string => '<p id="' . $id . '-err" data-msg="' . h($msg) . '" hidden'
+        . ' style="margin:.4rem 0 0;color:#c53030;font-weight:600;line-height:1.5;"></p>';
     ?>
 <main style="max-width:640px;margin:0 auto;padding:1.5rem 1rem 3rem;box-sizing:border-box;">
   <h1 style="font-size:1.6rem;line-height:1.25;margin:0 0 .5rem;"><?= h($t('Здравей, ', 'Hi, ') . $first_name) ?>!</h1>
@@ -257,8 +266,8 @@ function volunteer_page_render(array $v, string $lang): void
     <?= csrf_field() ?>
     <input type="hidden" name="form_key" value="<?= h(bin2hex(random_bytes(16))) ?>">
     <div style="margin:0 0 1.1rem;">
-      <label for="vol-case" style="<?= $label ?>"><?= h($t('За кого са разходите', 'Who the expenses are for')) ?></label>
-      <select id="vol-case" name="case_id" required style="<?= $input ?>">
+      <label for="vol-case" style="<?= $label ?>"><?= h($t('За кого са разходите', 'Who the expenses are for')) ?><?= $req ?></label>
+      <select id="vol-case" name="case_id" required aria-describedby="vol-case-err" style="<?= $input ?>">
         <?php if (count($v['cases']) > 1): ?><option value=""><?= h($t('Избери', 'Choose')) ?></option><?php endif; ?>
         <?php foreach ($v['cases'] as $c): ?>
           <option value="<?= (int) $c['id'] ?>"<?= (string) $c['id'] === $v['old']['case_id'] ? ' selected' : '' ?>>
@@ -266,22 +275,25 @@ function volunteer_page_render(array $v, string $lang): void
           </option>
         <?php endforeach; ?>
       </select>
+      <?= $err('vol-case', $t('Избери младия човек, за когото са разходите.', 'Choose the young person the expenses are for.')) ?>
     </div>
 
     <?php if (empty($vol['iban'])): ?>
     <div style="margin:0 0 1.1rem;">
-      <label for="vol-iban" style="<?= $label ?>"><?= h($t('Твоят IBAN (пишеш го само първия път)', 'Your IBAN (only the first time)')) ?></label>
-      <input id="vol-iban" name="iban" required autocomplete="off" inputmode="text" value="<?= h($v['old']['iban']) ?>" style="<?= $input ?>">
+      <label for="vol-iban" style="<?= $label ?>"><?= h($t('Твоят IBAN (пишеш го само първия път)', 'Your IBAN (only the first time)')) ?><?= $req ?></label>
+      <input id="vol-iban" name="iban" required autocomplete="off" inputmode="text" value="<?= h($v['old']['iban']) ?>" aria-describedby="vol-iban-err" style="<?= $input ?>">
+      <?= $err('vol-iban', $t('Напиши своя IBAN — без него не можем да ти върнем парите.', 'Write your IBAN — without it we cannot pay you back.')) ?>
     </div>
     <?php endif; ?>
 
     <div style="margin:0 0 1.1rem;">
-      <label for="vol-photos" style="<?= $label ?>"><?= h($t('Снимки на бележките', 'Photos of the receipts')) ?></label>
+      <label for="vol-photos" style="<?= $label ?>"><?= h($t('Снимки на бележките', 'Photos of the receipts')) ?><?= $req ?></label>
       <p id="vol-photos-hint" style="margin:0 0 .5rem;line-height:1.5;color:#4a4540;">
         <?= h($t('Снимай само касовите бележки — не лични карти, карти за транспорт или документи. До 10 снимки.',
                  'Photograph only the receipts — not ID cards, transport cards or documents. Up to 10 photos.')) ?>
       </p>
-      <input id="vol-photos" type="file" name="receipts[]" accept="image/*" multiple required aria-describedby="vol-photos-hint" data-shrink-photos style="<?= $input ?>">
+      <input id="vol-photos" type="file" name="receipts[]" accept="image/*" multiple required aria-describedby="vol-photos-hint vol-photos-err" data-shrink-photos style="<?= $input ?>">
+      <?= $err('vol-photos', $t('Добави поне една снимка на бележка.', 'Add at least one photo of a receipt.')) ?>
     </div>
 
     <button type="submit" id="vol-send" data-sending="<?= h($t('Изпраща се…', 'Sending…')) ?>" style="display:block;width:100%;min-height:52px;border:0;border-radius:10px;background:#0387A5;color:#fff;font-size:1.1rem;font-weight:600;cursor:pointer;">
@@ -297,7 +309,30 @@ function volunteer_page_render(array $v, string $lang): void
     // so a report with many photos fits the server's limit and sends quickly.
     var input = document.querySelector('[data-shrink-photos]');
     var form = document.getElementById('vol-form'), send = document.getElementById('vol-send');
-    if (!input || !form) return;
+    if (!form) return;
+    // A missing required field: our own message under it, which stays until it is fixed.
+    var first = true;
+    form.addEventListener('invalid', function (e) {
+      var f = e.target, box = document.getElementById(f.id + '-err');
+      if (!box) return;
+      e.preventDefault();
+      box.textContent = box.getAttribute('data-msg');
+      box.hidden = false;
+      box.setAttribute('role', 'alert');
+      f.setAttribute('aria-invalid', 'true');
+      f.style.borderColor = '#c53030';
+      if (first) { first = false; f.focus(); setTimeout(function () { first = true; }, 0); }
+    }, true);
+    function clear(e) {
+      var f = e.target, box = document.getElementById(f.id + '-err');
+      if (!box || !f.checkValidity()) return;
+      box.hidden = true; box.textContent = ''; box.removeAttribute('role');
+      f.removeAttribute('aria-invalid');
+      f.style.borderColor = '#b9b2a8';
+    }
+    form.addEventListener('input', clear);
+    form.addEventListener('change', clear);
+    if (!input) return;
     function shrink(file) {
       return new Promise(function (resolve) {
         if (!/^image\/(jpeg|png|webp)$/.test(file.type) || file.size < 1500000 || !window.createImageBitmap) return resolve(file);

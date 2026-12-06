@@ -195,6 +195,35 @@ PHP;
         $this->assertSame([], $this->reports($v['id']));
     }
 
+    public function test_missing_iban_asks_for_it_not_for_a_correction(): void
+    {
+        $v = $this->volunteer();
+        [$code, $body] = $this->visit('bg', ['k' => $v['token']], ['case_id' => (string) $v['case'], 'iban' => '  '], [$this->jpeg()]);
+        $this->assertSame(422, $code);
+        $this->assertStringContainsString('Напиши своя IBAN', $body);
+        $this->assertStringNotContainsString('изглежда има грешка', $body);
+        $this->assertSame([], $this->reports($v['id']));
+
+        [$code, $body] = $this->visit('en', ['k' => $v['token']], ['case_id' => (string) $v['case']], [$this->jpeg()]);
+        $this->assertSame(422, $code);
+        $this->assertStringContainsString('Write your IBAN', $body);
+    }
+
+    public function test_required_fields_are_marked_and_get_persistent_errors(): void
+    {
+        $v = $this->volunteer();
+        foreach (['bg' => 'задължително', 'en' => 'required'] as $lang => $word) {
+            [$code, $body] = $this->visit($lang, ['k' => $v['token']]);
+            $this->assertSame(200, $code, $body);
+            // Each required field says so in its label, not by colour or a bare asterisk.
+            $this->assertSame(3, substr_count($body, '(' . $word . ')'), "$lang: case, IBAN and photos marked");
+            // The browser's own bubble vanishes in a second: each field has its own message slot.
+            foreach (['vol-case', 'vol-iban', 'vol-photos'] as $id) {
+                $this->assertMatchesRegularExpression('/id="' . $id . '-err"[^>]*data-msg="[^"]+"/', $body, "$lang: $id");
+            }
+        }
+    }
+
     public function test_success_redirects_and_shows_report_number(): void
     {
         $v = $this->volunteer();
