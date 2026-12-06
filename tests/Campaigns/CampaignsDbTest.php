@@ -240,6 +240,101 @@ final class CampaignsDbTest extends TestCase
         }
     }
 
+    /** Run $fn with the old campaign's budget settings set, restoring them afterwards. */
+    private function withLegacyBudget(array $settings, callable $fn): void
+    {
+        $keys  = ['campaign_budget', 'campaign_end_date', 'campaign_budget_copied'];
+        $saved = [];
+        foreach ($keys as $k) $saved[$k] = setting_is_set($k) ? setting_get($k) : null;
+        try {
+            foreach ($keys as $k) {
+                if (array_key_exists($k, $settings)) setting_set($k, $settings[$k]); else setting_delete($k);
+            }
+            $fn();
+        } finally {
+            foreach ($saved as $k => $v) {
+                if ($v === null) setting_delete($k); else setting_set($k, $v);
+            }
+        }
+    }
+
+    private function legacyBudgetJson(): string
+    {
+        return json_encode([
+            ['label' => 'Печат на нова серия', 'label_en' => 'Printing a new series', 'amount_eur' => 820.5, 'paid' => true],
+            ['label' => 'Регистрация на търговска марка', 'label_en' => '', 'amount_eur' => 300, 'paid' => true],
+            ['label' => 'Видео', 'label_en' => 'Video', 'amount_eur' => 500, 'paid' => false],
+            ['label' => '', 'label_en' => '', 'amount_eur' => 10, 'paid' => true],
+        ], JSON_UNESCAPED_UNICODE);
+    }
+
+    private function handTypedExpenses(int $campaignId): array
+    {
+        $st = self::$pdo->prepare('SELECT expense_date, label, label_en, amount FROM campaign_expenses WHERE campaign_id = ? ORDER BY id');
+        $st->execute([$campaignId]);
+        return $st->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    public function testOldBudgetPaidRowsBecomeExpensesDatedAtTheEndDate(): void
+    {
+        $c    = $this->makeCampaign(['status' => 'completed']);
+        $slug = campaign_by_id($c)['slug'];
+        $this->withLegacyBudget(['campaign_budget' => $this->legacyBudgetJson(), 'campaign_end_date' => '2026-03-31'], function () use ($c, $slug) {
+            campaign_copy_legacy_budget($slug);
+
+            $rows = $this->handTypedExpenses($c);
+            $this->assertCount(2, $rows, 'only paid rows with a label are expenses');
+            $this->assertSame(['2026-03-31', 'Печат на нова серия', 'Printing a new series', 820.5],
+                [$rows[0]['expense_date'], $rows[0]['label'], $rows[0]['label_en'], (float) $rows[0]['amount']]);
+            $this->assertSame('Регистрация на търговска марка', $rows[1]['label']);
+            $this->assertCount(2, campaign_public_expenses($c));
+
+            // Copied once: running again (every page load) adds nothing.
+            campaign_copy_legacy_budget($slug);
+            $this->assertCount(2, $this->handTypedExpenses($c));
+
+            // Nor does it come back after the admin removes the rows.
+            campaign_expenses_replace($c, []);
+            campaign_copy_legacy_budget($slug);
+            $this->assertCount(0, $this->handTypedExpenses($c));
+        });
+    }
+
+    public function testOldBudgetNotCopiedOverExpensesAlreadyTyped(): void
+    {
+        $c    = $this->makeCampaign(['status' => 'completed']);
+        $slug = campaign_by_id($c)['slug'];
+        campaign_expenses_replace($c, [['date' => '2026-01-05', 'label' => 'Вече въведен', 'label_en' => '', 'amount' => '12']]);
+        $this->withLegacyBudget(['campaign_budget' => $this->legacyBudgetJson(), 'campaign_end_date' => '2026-03-31'], function () use ($c, $slug) {
+            campaign_copy_legacy_budget($slug);
+            $rows = $this->handTypedExpenses($c);
+            $this->assertCount(1, $rows);
+            $this->assertSame('Вече въведен', $rows[0]['label']);
+        });
+    }
+
+    public function testOldBudgetWithoutEndDateUsesTheCampaignsCreationDate(): void
+    {
+        $c    = $this->makeCampaign(['status' => 'completed']);
+        $row  = campaign_by_id($c);
+        $this->withLegacyBudget(['campaign_budget' => $this->legacyBudgetJson()], function () use ($c, $row) {
+            campaign_copy_legacy_budget($row['slug']);
+            $rows = $this->handTypedExpenses($c);
+            $this->assertCount(2, $rows);
+            $this->assertSame(substr((string) $row['created_at'], 0, 10), $rows[0]['expense_date']);
+        });
+    }
+
+    public function testOldBudgetCopyNeverThrows(): void
+    {
+        $this->withLegacyBudget(['campaign_budget' => '{not json'], function () {
+            campaign_copy_legacy_budget('no-such-campaign-' . bin2hex(random_bytes(3)));
+            $c = $this->makeCampaign(['status' => 'completed']);
+            campaign_copy_legacy_budget(campaign_by_id($c)['slug']);
+            $this->assertCount(0, $this->handTypedExpenses($c));
+        });
+    }
+
     public function testDeleteBlockedByTaggedVolunteerExpense(): void
     {
         $c = $this->makeCampaign();

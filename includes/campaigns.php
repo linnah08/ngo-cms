@@ -58,6 +58,54 @@ function campaign_fill_legacy(string $slug = CAMPAIGN_LEGACY_SLUG): void
     }
 }
 
+/**
+ * Copy the old single campaign's budget (Admin → Кампания → Бюджет) into its
+ * expense list here, once. Only rows ticked as paid are expenses; the old budget
+ * kept no dates, so each is dated at the old campaign's end date (or, without
+ * one, the day the campaign row was made) — the admin can change it after.
+ * Settings are encrypted, so the campaigns migration can't do this in SQL.
+ *
+ * Never copies over expenses already typed in, and never again once done
+ * (setting campaign_budget_copied), so rows the admin later removes stay removed.
+ */
+function campaign_copy_legacy_budget(string $slug = CAMPAIGN_LEGACY_SLUG): void
+{
+    // Runs on every page that lists campaigns: a failure here is logged, never shown.
+    try {
+        require_once __DIR__ . '/settings.php';
+        if (setting_get('campaign_budget_copied') === '1') return;
+
+        $pdo = get_pdo();
+        $st  = $pdo->prepare('SELECT id, created_at FROM campaigns WHERE slug = ?');
+        $st->execute([$slug]);
+        $c = $st->fetch(PDO::FETCH_ASSOC);
+        if (!$c) return;   // this site never had the old campaign
+
+        $has = $pdo->prepare('SELECT 1 FROM campaign_expenses WHERE campaign_id = ? LIMIT 1');
+        $has->execute([(int) $c['id']]);
+        if ($has->fetchColumn() === false) {
+            $end    = trim((string) setting_get('campaign_end_date', ''));
+            $date   = campaign_valid_date($end) ? $end : substr((string) $c['created_at'], 0, 10);
+            $budget = json_decode((string) setting_get('campaign_budget', '[]'), true);
+
+            $ins = $pdo->prepare('INSERT INTO campaign_expenses (campaign_id, expense_date, label, label_en, amount) VALUES (?,?,?,?,?)');
+            $pdo->beginTransaction();
+            foreach (is_array($budget) ? $budget : [] as $r) {
+                if (!is_array($r) || empty($r['paid'])) continue;
+                $label  = trim((string) ($r['label'] ?? ''));
+                $amount = round((float) ($r['amount_eur'] ?? 0), 2);
+                if ($label === '' || !is_finite($amount) || $amount <= 0 || $amount > CAMPAIGN_MAX_EXPENSE) continue;
+                $ins->execute([(int) $c['id'], $date, mb_substr($label, 0, 255), mb_substr(trim((string) ($r['label_en'] ?? '')), 0, 255), $amount]);
+            }
+            $pdo->commit();
+        }
+        setting_set('campaign_budget_copied', '1');
+    } catch (Throwable $e) {
+        if (isset($pdo) && $pdo->inTransaction()) $pdo->rollBack();
+        error_log('campaign_copy_legacy_budget: ' . $e->getMessage());
+    }
+}
+
 /** The old campaign's id, for tagging its pledge orders; null when this site never had one. */
 function campaign_legacy_id(): ?int
 {
@@ -77,6 +125,7 @@ function campaigns_boot(): void
     if ($done) return;
     $done = true;
     campaign_fill_legacy();
+    campaign_copy_legacy_budget();
 }
 
 /** All campaigns, open ones first, newest first within each group. */
