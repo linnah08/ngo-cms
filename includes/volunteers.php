@@ -22,6 +22,16 @@ const VOLUNTEER_CATEGORIES = [
     'other'        => 'друго',
 ];
 
+/** English names of the categories, for public pages (campaign expense lists). */
+const VOLUNTEER_CATEGORIES_EN = [
+    'fee'          => 'fee',
+    'transport'    => 'transport',
+    'food'         => 'food',
+    'dentist'      => 'dentist',
+    'bank_account' => 'bank account',
+    'other'        => 'other',
+];
+
 const VOLUNTEER_FUNDING_SOURCES = [
     'program' => 'програма',
     'bazaar'  => 'базари',

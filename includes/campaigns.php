@@ -1,0 +1,241 @@
+<?php
+/**
+ * Campaigns (feature 'campaign') — several fundraising campaigns side by side.
+ *
+ * A campaign has a goal, a page and an expense list. Its raised amount is the
+ * sum of paid orders tagged with it (donations, and pledge orders of the old
+ * single campaign), so a payment is counted once. Its public expenses are
+ * hand-typed rows plus volunteer expenses tagged with it — those only once
+ * their report is reimbursed, and only as date, category and amount: never the
+ * volunteer, the young person, the note or the receipt.
+ */
+
+require_once dirname(__DIR__) . '/admin/includes/db.php';
+require_once __DIR__ . '/volunteers.php';
+
+const CAMPAIGN_STATUSES = [
+    'draft'     => 'Чернова',
+    'active'    => 'Активна',
+    'completed' => 'Завършена',
+];
+
+/** The campaign 060_campaigns.sql made from the old single campaign. */
+const CAMPAIGN_LEGACY_SLUG = 'kampaniya';
+
+/**
+ * Fill in the old single campaign's title, goal and state from its settings.
+ * The migration can only leave a placeholder (title ''): settings are encrypted,
+ * so SQL can't read them. Runs once per request, and only touches a row whose
+ * title is still empty, so an admin's later edits are never overwritten.
+ */
+function campaign_fill_legacy(string $slug = CAMPAIGN_LEGACY_SLUG): void
+{
+    $pdo  = get_pdo();
+    $stmt = $pdo->prepare("SELECT id FROM campaigns WHERE slug = ? AND title = ''");
+    $stmt->execute([$slug]);
+    $id = $stmt->fetchColumn();
+    if ($id === false) return;
+
+    require_once __DIR__ . '/settings.php';
+    $goal = (float) setting_get('campaign_target_eur', '0');
+    $pdo->prepare('UPDATE campaigns SET title = ?, title_en = ?, goal_eur = ?, status = ? WHERE id = ?')->execute([
+        setting_get('campaign_title') ?: 'Кампания',
+        setting_get('campaign_title_en'),
+        $goal > 0 ? $goal : 5000,
+        setting_get('campaign_active', '0') === '1' ? 'active' : 'completed',
+        (int) $id,
+    ]);
+}
+
+function campaigns_boot(): void
+{
+    static $done = false;
+    if ($done) return;
+    $done = true;
+    campaign_fill_legacy();
+}
+
+/** All campaigns, open ones first, newest first within each group. */
+function campaigns_all(?string $status = null): array
+{
+    campaigns_boot();
+    $sql = 'SELECT * FROM campaigns';
+    $args = [];
+    if ($status !== null) {
+        $sql .= ' WHERE status = ?';
+        $args[] = $status;
+    }
+    $stmt = get_pdo()->prepare($sql . ' ORDER BY created_at DESC, id DESC');
+    $stmt->execute($args);
+    $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+    usort($rows, fn($a, $b) => (int) campaign_is_open($b) <=> (int) campaign_is_open($a));
+    return $rows;
+}
+
+function campaign_by_slug(string $slug): ?array
+{
+    campaigns_boot();
+    $stmt = get_pdo()->prepare('SELECT * FROM campaigns WHERE slug = ?');
+    $stmt->execute([$slug]);
+    return $stmt->fetch(PDO::FETCH_ASSOC) ?: null;
+}
+
+function campaign_by_id(int $id): ?array
+{
+    campaigns_boot();
+    $stmt = get_pdo()->prepare('SELECT * FROM campaigns WHERE id = ?');
+    $stmt->execute([$id]);
+    return $stmt->fetch(PDO::FETCH_ASSOC) ?: null;
+}
+
+/** Active and not past its end date: takes donations and shows on the homepage. */
+function campaign_is_open(array $c): bool
+{
+    if (($c['status'] ?? '') !== 'active') return false;
+    $end = (string) ($c['end_date'] ?? '');
+    return $end === '' || $end >= date('Y-m-d');
+}
+
+/** Shown to visitors: active or completed (a draft is not public). */
+function campaign_is_public(array $c): bool
+{
+    return in_array($c['status'] ?? '', ['active', 'completed'], true);
+}
+
+function campaign_raised(int $id): float
+{
+    $stmt = get_pdo()->prepare("SELECT COALESCE(SUM(total_eur), 0) FROM orders WHERE campaign_id = ? AND payment_status = 'paid'");
+    $stmt->execute([$id]);
+    return round((float) $stmt->fetchColumn(), 2);
+}
+
+function campaign_progress_pct(float $raised, float $goal): int
+{
+    if ($goal <= 0 || $raised <= 0) return 0;
+    return (int) min(100, floor($raised / $goal * 100));
+}
+
+/** @return list<array{date:string, label_bg:string, label_en:string, amount:float}> */
+function campaign_public_expenses(int $id): array
+{
+    $pdo  = get_pdo();
+    $rows = [];
+
+    $stmt = $pdo->prepare('SELECT expense_date, label, label_en, amount FROM campaign_expenses WHERE campaign_id = ?');
+    $stmt->execute([$id]);
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $r) {
+        $rows[] = [
+            'date'     => (string) $r['expense_date'],
+            'label_bg' => (string) $r['label'],
+            'label_en' => (string) ($r['label_en'] !== '' ? $r['label_en'] : $r['label']),
+            'amount'   => round((float) $r['amount'], 2),
+        ];
+    }
+
+    $stmt = $pdo->prepare(
+        "SELECT e.expense_date, e.category, e.amount
+           FROM volunteer_expenses e
+           JOIN volunteer_reports r ON r.id = e.report_id
+          WHERE e.campaign_id = ? AND r.status = 'reimbursed' AND e.amount IS NOT NULL"
+    );
+    $stmt->execute([$id]);
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $r) {
+        $cat = (string) ($r['category'] ?? 'other');
+        $rows[] = [
+            'date'     => (string) ($r['expense_date'] ?? ''),
+            'label_bg' => VOLUNTEER_CATEGORIES[$cat] ?? VOLUNTEER_CATEGORIES['other'],
+            'label_en' => VOLUNTEER_CATEGORIES_EN[$cat] ?? VOLUNTEER_CATEGORIES_EN['other'],
+            'amount'   => round((float) $r['amount'], 2),
+        ];
+    }
+
+    usort($rows, fn($a, $b) => strcmp($a['date'], $b['date']));
+    return $rows;
+}
+
+/**
+ * Create ($id null) or update a campaign. Throws InvalidArgumentException with
+ * a plain-language message when the data can't be saved.
+ */
+function campaign_save(array $d, ?int $id = null): int
+{
+    $slug   = strtolower(trim((string) ($d['slug'] ?? '')));
+    $title  = trim((string) ($d['title'] ?? ''));
+    $goal   = (float) ($d['goal_eur'] ?? 0);
+    $status = (string) ($d['status'] ?? 'draft');
+    $end    = trim((string) ($d['end_date'] ?? ''));
+
+    if (!preg_match('/^[a-z0-9-]{2,80}$/', $slug)) {
+        throw new InvalidArgumentException('Адресът може да съдържа само малки латински букви, цифри и тирета (поне 2 знака).');
+    }
+    if ($title === '') {
+        throw new InvalidArgumentException('Въведи заглавие на кампанията.');
+    }
+    if ($goal <= 0) {
+        throw new InvalidArgumentException('Целта трябва да е сума над 0 €.');
+    }
+    if (!array_key_exists($status, CAMPAIGN_STATUSES)) {
+        throw new InvalidArgumentException('Невалидно състояние на кампанията.');
+    }
+    if ($end !== '' && !preg_match('/^\d{4}-\d{2}-\d{2}$/', $end)) {
+        throw new InvalidArgumentException('Невалидна крайна дата.');
+    }
+
+    $pdo  = get_pdo();
+    $dup  = $pdo->prepare('SELECT id FROM campaigns WHERE slug = ? AND id <> ?');
+    $dup->execute([$slug, (int) $id]);
+    if ($dup->fetchColumn() !== false) {
+        throw new InvalidArgumentException('Вече има кампания с този адрес — избери друг.');
+    }
+
+    $vals = [
+        $slug, $title, trim((string) ($d['title_en'] ?? '')),
+        (string) ($d['text'] ?? ''), (string) ($d['text_en'] ?? ''),
+        trim((string) ($d['image'] ?? '')), $goal, $end === '' ? null : $end, $status,
+    ];
+    if ($id === null) {
+        $pdo->prepare('INSERT INTO campaigns (slug,title,title_en,text,text_en,image,goal_eur,end_date,status) VALUES (?,?,?,?,?,?,?,?,?)')
+            ->execute($vals);
+        return (int) $pdo->lastInsertId();
+    }
+    $vals[] = $id;
+    $pdo->prepare('UPDATE campaigns SET slug=?,title=?,title_en=?,text=?,text_en=?,image=?,goal_eur=?,end_date=?,status=? WHERE id=?')
+        ->execute($vals);
+    return $id;
+}
+
+/**
+ * Replace a campaign's hand-typed expense rows. Rows without a date, label or a
+ * positive amount are skipped (empty rows left in the form).
+ *
+ * @param list<array{date?:string, label?:string, label_en?:string, amount?:mixed}> $rows
+ */
+function campaign_expenses_replace(int $campaignId, array $rows): void
+{
+    $pdo = get_pdo();
+    $pdo->beginTransaction();
+    try {
+        $pdo->prepare('DELETE FROM campaign_expenses WHERE campaign_id = ?')->execute([$campaignId]);
+        $ins = $pdo->prepare('INSERT INTO campaign_expenses (campaign_id, expense_date, label, label_en, amount) VALUES (?,?,?,?,?)');
+        foreach ($rows as $r) {
+            $date   = trim((string) ($r['date'] ?? ''));
+            $label  = trim((string) ($r['label'] ?? ''));
+            $amount = (float) ($r['amount'] ?? 0);
+            if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $date) || $label === '' || $amount <= 0) continue;
+            $ins->execute([$campaignId, $date, $label, trim((string) ($r['label_en'] ?? '')), round($amount, 2)]);
+        }
+        $pdo->commit();
+    } catch (Throwable $e) {
+        $pdo->rollBack();
+        throw $e;
+    }
+}
+
+/** Campaigns a volunteer expense can be tagged with: open ones, plus the one it already has. */
+function campaigns_for_tagging(?int $currentId = null): array
+{
+    return array_values(array_filter(
+        campaigns_all(),
+        fn($c) => campaign_is_open($c) || (int) $c['id'] === (int) $currentId
+    ));
+}
