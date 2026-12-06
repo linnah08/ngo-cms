@@ -12,25 +12,7 @@
 
 require_once __DIR__ . '/document_numbers.php';
 require_once __DIR__ . '/settings.php';
-
-const VOLUNTEER_CATEGORIES = [
-    'fee'          => 'такса',
-    'transport'    => 'транспорт',
-    'food'         => 'храна',
-    'dentist'      => 'зъболекар',
-    'bank_account' => 'банкова сметка',
-    'other'        => 'друго',
-];
-
-/** English names of the categories, for public pages (campaign expense lists). */
-const VOLUNTEER_CATEGORIES_EN = [
-    'fee'          => 'fee',
-    'transport'    => 'transport',
-    'food'         => 'food',
-    'dentist'      => 'dentist',
-    'bank_account' => 'bank account',
-    'other'        => 'other',
-];
+require_once __DIR__ . '/campaign_expense_types.php';
 
 const VOLUNTEER_FUNDING_SOURCES = [
     'program' => 'програма',
@@ -334,7 +316,8 @@ function volunteer_guide_email(string $volunteer_name, string $case_name, string
 
 /**
  * Numbers of the given unreimbursed reports that can't be reimbursed yet: a
- * row still without an amount (being read, or „попълни ръчно“) or nothing to pay.
+ * row still without an amount (being read, or „попълни ръчно“), a row paid
+ * from a campaign still without an expense type, or nothing to pay.
  *
  * @return int[]
  */
@@ -345,7 +328,8 @@ function volunteer_reports_incomplete(PDO $pdo, array $report_ids): array
     $in = implode(',', array_fill(0, count($ids), '?'));
     $st = $pdo->prepare("SELECT r.number FROM volunteer_reports r
                           WHERE r.id IN ($in) AND r.status = 'submitted'
-                            AND (EXISTS (SELECT 1 FROM volunteer_expenses x WHERE x.report_id = r.id AND x.amount IS NULL)
+                            AND (EXISTS (SELECT 1 FROM volunteer_expenses x WHERE x.report_id = r.id
+                                          AND (x.amount IS NULL OR (x.campaign_id IS NOT NULL AND x.expense_type_id IS NULL)))
                                  OR (SELECT COALESCE(SUM(e.amount), 0) FROM volunteer_expenses e WHERE e.report_id = r.id) <= 0)
                           ORDER BY r.number");
     $st->execute($ids);
@@ -354,7 +338,8 @@ function volunteer_reports_incomplete(PDO $pdo, array $report_ids): array
 
 /**
  * Mark reports as reimbursed. Reports already reimbursed, or with a row still
- * missing its amount, or with nothing to pay, are skipped. Reports already reimbursed are skipped. With
+ * missing its amount (or, paid from a campaign, its type), or with nothing to
+ * pay, are skipped. With
  * $notify, each volunteer gets one email listing their reports and the total.
  * $mailer(to, subject, body_html): bool — tests pass a fake; default send_mail.
  * Returns how many reports changed.
@@ -369,7 +354,8 @@ function volunteer_reports_mark_reimbursed(PDO $pdo, array $report_ids, int $adm
                                 (SELECT COALESCE(SUM(e.amount), 0) FROM volunteer_expenses e WHERE e.report_id = r.id) AS total
                            FROM volunteer_reports r JOIN volunteers v ON v.id = r.volunteer_id
                           WHERE r.id IN ($in) AND r.status = 'submitted'
-                            AND NOT EXISTS (SELECT 1 FROM volunteer_expenses x WHERE x.report_id = r.id AND x.amount IS NULL)
+                            AND NOT EXISTS (SELECT 1 FROM volunteer_expenses x WHERE x.report_id = r.id
+                                             AND (x.amount IS NULL OR (x.campaign_id IS NOT NULL AND x.expense_type_id IS NULL)))
                           HAVING total > 0
                           ORDER BY r.number");
     $st->execute($ids);
@@ -464,9 +450,20 @@ function volunteer_report_funding_value(array $rows): ?string
     return count($values) === 1 ? reset($values) : null;
 }
 
-/** Set one source on every row of a report — the money for a report comes from one place. */
+/**
+ * Set one source on every row of a report — the money for a report comes from
+ * one place. Expense types belong to a campaign, so a row loses a type that
+ * isn't the new campaign's (and every type, for the program or bazaars), and
+ * then gets the new campaign's type matching its hint, if there is one.
+ */
 function volunteer_report_set_funding(PDO $pdo, int $reportId, array $funding): void
 {
+    $cid = $funding['campaign_id'] !== null ? (int) $funding['campaign_id'] : 0;
     $pdo->prepare('UPDATE volunteer_expenses SET funding_source = ?, campaign_id = ? WHERE report_id = ?')
         ->execute([$funding['source'], $funding['campaign_id'], $reportId]);
+    $pdo->prepare('UPDATE volunteer_expenses SET expense_type_id = NULL
+                    WHERE report_id = ? AND expense_type_id IS NOT NULL
+                      AND expense_type_id NOT IN (SELECT id FROM campaign_expense_types WHERE campaign_id = ?)')
+        ->execute([$reportId, $cid]);
+    if ($cid > 0) volunteer_expenses_match_types($pdo, $cid, $reportId);
 }

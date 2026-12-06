@@ -2,7 +2,8 @@
 /**
  * Admin → Кампании: every campaign in one list (filter by state, change the
  * state of several at once) and the form for one campaign (?edit=<id>, ?new=1):
- * title, text, photo, goal, end date and the expenses typed in by hand.
+ * title, text, photo, goal, end date, the expenses typed in by hand and the
+ * expense types its volunteer expenses are sorted by.
  *
  * The older detailed campaign page (rewards, budget, FAQ) stays in
  * admin/campaign.php. Volunteer expenses are tagged with a campaign in
@@ -17,6 +18,7 @@ require_once $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/auth.php';
 admin_require_admin();
 module_admin_guard('campaign');
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/campaigns.php';
+require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/campaign_expense_types.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/campaign_bank_donations.php';
 
 $page_head_extra = tinymce_script_tag();
@@ -140,18 +142,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             'end_date' => (string) ($_POST['end_date'] ?? ''),
             'status'   => (string) ($_POST['status'] ?? 'draft'),
         ];
-        $rows = campaign_expense_rows_from_post($_POST);
+        $rows  = campaign_expense_rows_from_post($_POST);
+        $types = campaign_expense_types_from_post($_POST);
         if ($id !== null && !campaign_by_id($id)) $id = null;
         try {
             campaign_expenses_clean($rows);   // check the rows first, so nothing is half-saved
+            campaign_expense_types_clean($types);
             $id = campaign_save($data, $id);
             campaign_expenses_replace($id, $rows);
+            campaign_expense_types_save(get_pdo(), $id, $types);
             flash_set('success', 'Кампанията е запазена.');
             header('Location: /admin/campaigns.php?edit=' . $id);
             exit;
         } catch (InvalidArgumentException $e) {
             $form_errors[] = $e->getMessage();
-            $form = $data + ['id' => $id, 'expenses' => $rows];
+            $form = $data + ['id' => $id, 'expenses' => $rows, 'types' => $types];
         }
     }
 }
@@ -162,12 +167,13 @@ if ($form === null && isset($_GET['edit'])) {
     if ($row) {
         $st = get_pdo()->prepare('SELECT expense_date AS date, label, label_en, amount FROM campaign_expenses WHERE campaign_id = ? ORDER BY expense_date, id');
         $st->execute([(int) $row['id']]);
-        $form = $row + ['expenses' => $st->fetchAll(PDO::FETCH_ASSOC)];
+        $form = $row + ['expenses' => $st->fetchAll(PDO::FETCH_ASSOC),
+                        'types'    => campaign_expense_types(get_pdo(), (int) $row['id'])];
     }
 }
 if ($form === null && isset($_GET['new'])) {
     $form = ['id' => null, 'slug' => '', 'title' => '', 'title_en' => '', 'text' => '', 'text_en' => '', 'image' => '',
-             'goal_eur' => '', 'end_date' => '', 'status' => 'draft', 'expenses' => []];
+             'goal_eur' => '', 'end_date' => '', 'status' => 'draft', 'expenses' => [], 'types' => []];
 }
 
 // ── The list ─────────────────────────────────────────────────────────────────
@@ -260,6 +266,31 @@ require_once $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/admin-header.php';
     </div>
     <p style="margin:.75rem 0 0;"><button type="button" class="btn btn--outline" id="addExpRow">+ Добави разход</button></p>
   </div>
+
+  <section id="expense-types" aria-labelledby="typesHead" style="<?= $card ?>">
+    <h2 id="typesHead" style="margin:0 0 .3rem;font-size:1.05rem;">Видове разходи</h2>
+    <p id="typesHelp" style="margin:0 0 1rem;font-size:.85rem;color:#64748b;">Списъкът, от който избирате вида на всеки разход на доброволец, платен от тази кампания (напр. транспорт, храна, лична карта, глоба). Видът се показва и в „Виж разходите“ на страницата на кампанията. Подредбата тук е подредбата в списъка. Ако махнете вид, който вече е използван, старите разходи запазват името си.</p>
+    <?php if (!$form['types']): ?>
+    <p id="typesEmpty" style="margin:0 0 1rem;padding:.75rem 1rem;border:1px solid #f59e0b;border-left:4px solid #b45309;border-radius:6px;background:#fffbeb;color:#78350f;font-size:.9rem;">⚠ Кампанията още няма видове разходи. Добавете поне един — без тях разходите на доброволци, платени от тази кампания, не могат да се попълват.</p>
+    <?php endif; ?>
+    <ol id="typeRows" style="list-style:none;margin:0;padding:0;">
+      <?php $trows = $form['types'] ?: [['id' => 0, 'label' => '', 'label_en' => '']];
+      foreach ($trows as $i => $t): $uid = 'typ' . $i; ?>
+      <li class="type-row" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:.5rem;align-items:start;padding:.6rem 0;border-bottom:1px solid #f1f5f9;">
+        <input type="hidden" name="type_id[]" value="<?= (int) ($t['id'] ?? 0) ?: '' ?>">
+        <div><label style="<?= $lbl ?>font-size:.8rem;" for="<?= $uid ?>l">Вид (BG)</label><input id="<?= $uid ?>l" name="type_label[]" maxlength="<?= CAMPAIGN_EXPENSE_TYPE_MAX ?>" value="<?= h((string) $t['label']) ?>" style="<?= $inp ?>"></div>
+        <div><label style="<?= $lbl ?>font-size:.8rem;" for="<?= $uid ?>e">Вид (EN)</label><input id="<?= $uid ?>e" name="type_label_en[]" maxlength="<?= CAMPAIGN_EXPENSE_TYPE_MAX ?>" data-translate-from="<?= $uid ?>l" value="<?= h((string) $t['label_en']) ?>" style="<?= $inp ?>"></div>
+        <div style="display:flex;flex-wrap:wrap;gap:.25rem;align-items:center;margin-top:1.4rem;">
+          <button type="button" class="btn btn--outline" data-type-move="-1" aria-label="Премести нагоре" style="min-width:44px;min-height:44px;padding:0;font-size:1.15rem;"><span aria-hidden="true">↑</span></button>
+          <button type="button" class="btn btn--outline" data-type-move="1" aria-label="Премести надолу" style="min-width:44px;min-height:44px;padding:0;font-size:1.15rem;"><span aria-hidden="true">↓</span></button>
+          <button type="button" class="btn-link" data-type-remove style="color:#b91c1c;min-height:44px;">Махни</button>
+        </div>
+      </li>
+      <?php endforeach; ?>
+    </ol>
+    <p id="typesStatus" role="status" style="position:absolute;left:-9999px;"></p>
+    <p style="margin:.75rem 0 0;"><button type="button" class="btn btn--outline" id="addTypeRow">+ Добави вид</button></p>
+  </section>
 
   <p style="margin:0 0 2rem;"><button type="submit" class="btn btn--primary">Запази кампанията</button>
     <?php if ($form['id'] && campaign_is_public($form)): ?>
@@ -429,6 +460,53 @@ require_once $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/admin-header.php';
     if (touched) return;
     slug.value = window.bgTransliterate(title.value).toLowerCase()   // admin/js/bg-translit.js, on every admin page
       .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80);
+  });
+})();
+
+// Expense types: add, remove and move rows; the order on the page is the saved order.
+(function () {
+  var list = document.getElementById('typeRows'), status = document.getElementById('typesStatus');
+  var n = 1000;
+  function label(row) { return row.querySelector('input[name="type_label[]"]').value.trim() || 'празен ред'; }
+  function say(text) { status.textContent = ''; setTimeout(function () { status.textContent = text; }, 50); }
+  function blank() {
+    var tpl = list.querySelector('.type-row');
+    var row = tpl.cloneNode(true);
+    var uid = 'typ' + (n++);
+    row.querySelectorAll('input').forEach(function (i) { i.value = ''; });
+    row.querySelectorAll('[id]').forEach(function (el) { el.id = uid + el.id.slice(-1); });
+    row.querySelectorAll('label[for]').forEach(function (el) { el.htmlFor = uid + el.htmlFor.slice(-1); });
+    var en = row.querySelector('[data-translate-from]');
+    en.setAttribute('data-translate-from', uid + 'l');
+    // The copied ✦ Translate button belongs to the first row; the footer script adds a working one.
+    if (en.nextElementSibling) en.nextElementSibling.remove();
+    return row;
+  }
+  document.getElementById('addTypeRow').addEventListener('click', function () {
+    var row = blank();
+    list.appendChild(row);
+    row.querySelector('input[name="type_label[]"]').focus();
+  });
+  list.addEventListener('click', function (e) {
+    var btn = e.target.closest('button');
+    if (!btn) return;
+    var row = btn.closest('.type-row');
+    if (btn.hasAttribute('data-type-remove')) {
+      var name = label(row);
+      var next = row.nextElementSibling || row.previousElementSibling;
+      if (!next) { next = blank(); list.appendChild(next); }   // always one row to type into
+      row.remove();
+      (next.querySelector('[data-type-remove]') || document.getElementById('addTypeRow')).focus();
+      say('„' + name + '“ е махнат. Запазете кампанията.');
+      return;
+    }
+    var dir = btn.getAttribute('data-type-move');
+    if (dir === '-1' && row.previousElementSibling) list.insertBefore(row, row.previousElementSibling);
+    else if (dir === '1' && row.nextElementSibling) list.insertBefore(row.nextElementSibling, row);
+    else return;
+    btn.focus();
+    var pos = Array.prototype.indexOf.call(list.children, row) + 1;
+    say('„' + label(row) + '“ е ' + pos + '. в списъка.');
   });
 })();
 

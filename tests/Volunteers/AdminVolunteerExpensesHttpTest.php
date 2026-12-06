@@ -11,6 +11,7 @@ final class AdminVolunteerExpensesHttpTest extends TestCase
     private static ?PDO $pdo = null;
     private static array $volunteer_ids = [];
     private static array $files = [];
+    private static array $campaign_ids = [];
 
     public static function setUpBeforeClass(): void
     {
@@ -29,6 +30,7 @@ final class AdminVolunteerExpensesHttpTest extends TestCase
     {
         foreach (self::$files as $f) @unlink($f);
         if (self::$pdo) volunteers_test_cleanup(self::$pdo, self::$volunteer_ids);
+        foreach (self::$campaign_ids as $id) self::$pdo?->prepare('DELETE FROM campaigns WHERE id = ?')->execute([$id]);
     }
 
     protected function setUp(): void
@@ -124,7 +126,8 @@ final class AdminVolunteerExpensesHttpTest extends TestCase
         $this->assertSame(302, $res['status'], $res['body']);
         $row = self::$pdo->query('SELECT * FROM volunteer_expenses WHERE id = ' . $r['rows'][0])->fetch(PDO::FETCH_ASSOC);
         $this->assertSame('7.25', $row['amount']);
-        $this->assertSame('food', $row['category']);
+        $this->assertSame('transport', $row['category'], 'the reader\'s hint is not changed by the admin');
+        $this->assertNull($row['expense_type_id'], 'no campaign: no expense type');
         $this->assertNull($row['funding_source'], 'a row no longer carries its own source — the report does');
         $this->assertSame('edited', $row['read_status']);
     }
@@ -321,17 +324,19 @@ final class AdminVolunteerExpensesHttpTest extends TestCase
         $this->assertStringContainsString('Редовете са с различни източници', $body);
     }
 
-    public function test_reimbursed_report_shows_only_the_source_as_editable(): void
+    public function test_reimbursed_report_keeps_date_and_amount_locked(): void
     {
         $r = $this->report(['5.00']);
         volunteer_reports_mark_reimbursed(self::$pdo, [$r['report']], 0, false);
         $body = $this->page(['report' => (string) $r['report']]);
         $this->assertStringContainsString('name="funding_source"', $body);
         $this->assertStringContainsString('value="edit_report_source"', $body);
-        $this->assertStringContainsString('можете да промените само източника', $body);
+        $this->assertStringContainsString('датата и сумата не се променят', $body);
+        $this->assertStringContainsString('value="edit_row"', $body, 'type and description can still be saved');
+        $this->assertStringContainsString('name="description"', $body);
         $this->assertStringNotContainsString('name="amount"', $body);
+        $this->assertStringNotContainsString('name="expense_date"', $body);
         $this->assertStringNotContainsString('value="delete_row"', $body);
-        $this->assertStringNotContainsString('value="edit_row"', $body);
     }
 
     public function test_cancelled_report_shows_no_controls(): void
@@ -517,5 +522,89 @@ final class AdminVolunteerExpensesHttpTest extends TestCase
         $res = run_admin_page('admin/volunteer-receipt.php', [], ['method' => 'GET', 'get' => ['id' => (string) $r['rows'][0]]]);
         $this->assertSame(404, $res['status']);
         $this->assertStringNotContainsString('DB_PASS', $res['body']);
+    }
+
+    // ── expense types (each campaign's own list) ─────────────────────────────
+
+    /** A report paid from a new campaign with these types. @return array{0: array, 1: int, 2: array<string,int>} */
+    private function campaignReport(array $types, array $amounts = ['5.00']): array
+    {
+        skip_unless_modules_on('campaign');
+        require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/campaigns.php';
+        $cid = campaign_save(['slug' => 'test-vt-' . bin2hex(random_bytes(4)), 'title' => 'Кампания за видове', 'goal_eur' => 100, 'status' => 'active']);
+        self::$campaign_ids[] = $cid;
+        campaign_expense_types_save(self::$pdo, $cid, array_map(fn($l) => ['label' => $l, 'label_en' => ''], $types));
+        $r = $this->report($amounts);
+        volunteer_report_set_funding(self::$pdo, $r['report'], ['source' => 'campaign', 'campaign_id' => $cid]);
+        return [$r, $cid, array_column(campaign_expense_types(self::$pdo, $cid), 'id', 'label')];
+    }
+
+    private function type(int $rowId): ?int
+    {
+        $v = self::$pdo->query('SELECT expense_type_id FROM volunteer_expenses WHERE id = ' . $rowId)->fetchColumn();
+        return $v === null ? null : (int) $v;
+    }
+
+    public function test_campaign_without_types_says_to_add_them_and_saves_nothing(): void
+    {
+        [$r, $cid] = $this->campaignReport([]);
+        $body = $this->page(['report' => (string) $r['report']]);
+        $this->assertStringContainsString('още няма видове разходи', $body);
+        $this->assertStringContainsString('/admin/campaigns.php?edit=' . $cid . '#expense-types', $body);
+        $this->assertStringNotContainsString('name="expense_type_id"', $body);
+
+        $res = run_admin_page('admin/volunteer-expenses.php', ['action' => 'edit_row', 'expense_id' => (string) $r['rows'][0],
+            'expense_date' => '', 'amount' => '9', 'description' => '']);
+        $this->assertSame('5.00', self::$pdo->query('SELECT amount FROM volunteer_expenses WHERE id = ' . $r['rows'][0])->fetchColumn());
+        $this->assertStringContainsString('няма видове разходи', $this->messages($res, 'error'));
+    }
+
+    public function test_campaign_types_are_offered_and_saved(): void
+    {
+        [$r, , $ids] = $this->campaignReport(['лична карта', 'глоба']);
+        $body = $this->page(['report' => (string) $r['report']]);
+        $this->assertStringContainsString('name="expense_type_id"', $body);
+        $this->assertStringContainsString('>лична карта</option>', $body);
+        $this->assertStringContainsString('— изберете вид —', $body, 'the hint "transport" matches neither type');
+
+        $res = run_admin_page('admin/volunteer-expenses.php', ['action' => 'edit_row', 'expense_id' => (string) $r['rows'][0],
+            'expense_date' => '', 'amount' => '5', 'expense_type_id' => (string) $ids['глоба'], 'description' => 'Глоба в градския']);
+        $this->assertSame('', $this->messages($res, 'error'));
+        $this->assertSame($ids['глоба'], $this->type($r['rows'][0]));
+    }
+
+    public function test_a_type_of_another_campaign_is_refused(): void
+    {
+        [$r] = $this->campaignReport(['храна']);
+        [, , $other] = $this->campaignReport(['чужд']);
+        $res = run_admin_page('admin/volunteer-expenses.php', ['action' => 'edit_row', 'expense_id' => (string) $r['rows'][0],
+            'expense_date' => '', 'amount' => '5', 'expense_type_id' => (string) $other['чужд'], 'description' => '']);
+        $this->assertNull($this->type($r['rows'][0]));
+        $this->assertStringContainsString('вида разход', $this->messages($res, 'error'));
+    }
+
+    public function test_reimbursed_row_type_and_description_can_change_but_not_its_amount(): void
+    {
+        [$r, , $ids] = $this->campaignReport(['храна', 'глоба']);
+        self::$pdo->exec('UPDATE volunteer_expenses SET expense_type_id = ' . $ids['храна'] . ' WHERE id = ' . $r['rows'][0]);
+        $this->assertSame(1, volunteer_reports_mark_reimbursed(self::$pdo, [$r['report']], 0, false));
+
+        $body = $this->page(['report' => (string) $r['report']]);
+        $this->assertStringContainsString('name="expense_type_id"', $body);
+
+        $res = run_admin_page('admin/volunteer-expenses.php', ['action' => 'edit_row', 'expense_id' => (string) $r['rows'][0],
+            'expense_type_id' => (string) $ids['глоба'], 'description' => 'Глоба']);
+        $this->assertSame('', $this->messages($res, 'error'));
+        $row = self::$pdo->query('SELECT * FROM volunteer_expenses WHERE id = ' . $r['rows'][0])->fetch(PDO::FETCH_ASSOC);
+        $this->assertSame($ids['глоба'], (int) $row['expense_type_id']);
+        $this->assertSame('Глоба', $row['description']);
+        $this->assertSame('5.00', $row['amount']);
+
+        $res = run_admin_page('admin/volunteer-expenses.php', ['action' => 'edit_row', 'expense_id' => (string) $r['rows'][0],
+            'expense_type_id' => (string) $ids['храна'], 'description' => 'x', 'amount' => '99']);
+        $row = self::$pdo->query('SELECT * FROM volunteer_expenses WHERE id = ' . $r['rows'][0])->fetch(PDO::FETCH_ASSOC);
+        $this->assertSame('5.00', $row['amount']);
+        $this->assertSame($ids['глоба'], (int) $row['expense_type_id'], 'a request that touches the amount saves nothing');
+        $this->assertStringContainsString('датата и сумата не се променят', $this->messages($res, 'error'));
     }
 }

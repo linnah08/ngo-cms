@@ -6,7 +6,7 @@
  * sum of paid orders tagged with it (donations, and pledge orders of the old
  * single campaign), so a payment is counted once. Its public expenses are
  * hand-typed rows plus volunteer expenses tagged with it — those only once
- * their report is reimbursed, and only as date, category and amount: never the
+ * their report is reimbursed, and only as date, expense type and amount: never the
  * volunteer, the young person, the note or the receipt.
  */
 
@@ -206,18 +206,21 @@ function campaign_public_expenses(int $id): array
     }
 
     $stmt = $pdo->prepare(
-        "SELECT e.expense_date, e.category, e.amount
+        "SELECT e.expense_date, e.category, e.amount, t.label AS type_label, t.label_en AS type_label_en
            FROM volunteer_expenses e
            JOIN volunteer_reports r ON r.id = e.report_id
+           LEFT JOIN campaign_expense_types t ON t.id = e.expense_type_id
           WHERE e.campaign_id = ? AND r.status = 'reimbursed' AND e.amount IS NOT NULL"
     );
     $stmt->execute([$id]);
     foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $r) {
-        $cat = (string) ($r['category'] ?? 'other');
+        // Without a type (from before types were per campaign): the old fixed name, else „друго“.
+        $legacy = VOLUNTEER_LEGACY_CATEGORIES[(string) $r['category']] ?? VOLUNTEER_LEGACY_CATEGORIES['other'];
+        $bg     = $r['type_label'] !== null ? (string) $r['type_label'] : $legacy[0];
         $rows[] = [
             'date'     => (string) ($r['expense_date'] ?? ''),
-            'label_bg' => VOLUNTEER_CATEGORIES[$cat] ?? VOLUNTEER_CATEGORIES['other'],
-            'label_en' => VOLUNTEER_CATEGORIES_EN[$cat] ?? VOLUNTEER_CATEGORIES_EN['other'],
+            'label_bg' => $bg,
+            'label_en' => $r['type_label'] !== null ? ((string) $r['type_label_en'] !== '' ? (string) $r['type_label_en'] : $bg) : $legacy[1],
             'amount'   => round((float) $r['amount'], 2),
         ];
     }

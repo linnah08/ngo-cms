@@ -5,7 +5,7 @@
  * Photos are stored under documents/volunteer_receipts/{year}/ (deny-all
  * .htaccess) with random names and are served only through the admin. After a
  * volunteer sends a report, each photo is read by Claude: date, amount (EUR),
- * category, a short description and the receipt number. One photo can hold
+ * the kind of expense, a short description and the receipt number. One photo can hold
  * several receipts — the first fills the photo's own row, the others become
  * new rows on the same report. Without a Claude key, rows are 'manual'.
  *
@@ -81,9 +81,16 @@ function volunteer_receipt_abs_path(string $relative): ?string
     return is_file($abs) ? $abs : null;
 }
 
-function volunteer_receipt_system_prompt(): string
+/**
+ * $types: the names of the expense types of the row's campaign, when it is
+ * known; Claude then picks one of them. Otherwise it names the kind of expense
+ * in its own words, and a matching type is picked once the campaign is set.
+ */
+function volunteer_receipt_system_prompt(array $types = []): string
 {
-    $cats = implode(', ', array_keys(VOLUNTEER_CATEGORIES));
+    $kind = $types
+        ? 'exactly one of these names, copied as written: ' . implode(', ', array_map(fn($t) => '"' . str_replace('"', '', $t) . '"', $types)) . '; null if none fits'
+        : 'one or two plain lower-case Bulgarian words for the kind of expense, e.g. "транспорт", "храна", "такса", "глоба", "лична карта"';
     return <<<TXT
 You read photos of Bulgarian shop receipts (касови бележки, системен бон) for a charity's expense records.
 
@@ -91,7 +98,7 @@ Reply with a JSON array only — no other text. One object per receipt visible i
 {"date": "YYYY-MM-DD", "amount": 12.34, "category": "...", "description": "...", "receipt_ref": "..."}
 
 - amount: the receipt's total in euro ("ОБЩА СУМА ЕВРО"), as a number with a dot.
-- category: one of {$cats}. Public transport, train and bus tickets or passes are "transport"; state or bank fees "fee" or "bank_account".
+- category: {$kind}.
 - description: a few plain Bulgarian words on what was bought, e.g. "БДЖ абонаментна карта, 3 месеца".
 - receipt_ref: the receipt's own number if printed, else null.
 - Use null for anything you cannot read. Never guess an amount.
@@ -104,7 +111,7 @@ TXT;
  * receipt at all. A receipt whose amount can't be read is kept with amount
  * null, so the admin sees a row to fill in rather than a receipt gone missing.
  *
- * @return ?list<array{date:?string, amount:?float, category:string, description:string, receipt_ref:?string}>
+ * @return ?list<array{date:?string, amount:?float, category:?string, description:string, receipt_ref:?string}>
  */
 function volunteer_receipt_parse_response(string $text): ?array
 {
@@ -119,12 +126,13 @@ function volunteer_receipt_parse_response(string $text): ?array
         $date = is_string($it['date'] ?? null) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $it['date'])
             && checkdate((int) substr($it['date'], 5, 2), (int) substr($it['date'], 8, 2), (int) substr($it['date'], 0, 4))
             ? $it['date'] : null;
-        $cat = is_string($it['category'] ?? null) && isset(VOLUNTEER_CATEGORIES[$it['category']]) ? $it['category'] : 'other';
+        // Only a hint for picking the campaign's type: the reader's own words, kept short.
+        $cat = is_string($it['category'] ?? null) ? mb_substr(trim(preg_replace('/\s+/u', ' ', $it['category'])), 0, 60) : '';
         $ref = $it['receipt_ref'] ?? null;
         $out[] = [
             'date'        => $date,
             'amount'      => $amount,
-            'category'    => $cat,
+            'category'    => $cat !== '' ? $cat : null,
             'description' => mb_substr(trim((string) ($it['description'] ?? '')), 0, 255),
             'receipt_ref' => is_scalar($ref) && trim((string) $ref) !== '' ? mb_substr(trim((string) $ref), 0, 100) : null,
         ];
@@ -241,11 +249,13 @@ function volunteer_receipt_read(PDO $pdo, int $expense_id, ?callable $http = nul
         $abs   = volunteer_receipt_abs_path((string) $row['photo_path']);
         $image = $abs ? volunteer_receipt_image_for_api($abs) : null;
         if (!$image) return $finish('failed');
+        $campaignId = (int) ($row['campaign_id'] ?? 0);
+        $typeNames  = $campaignId > 0 ? array_column(campaign_expense_types($pdo, $campaignId), 'label') : [];
 
         $payload = [
             'model'      => 'claude-haiku-4-5-20251001',
             'max_tokens' => 800,
-            'system'     => volunteer_receipt_system_prompt(),
+            'system'     => volunteer_receipt_system_prompt($typeNames),
             'messages'   => [[
                 'role'    => 'user',
                 'content' => [
@@ -271,19 +281,21 @@ function volunteer_receipt_read(PDO $pdo, int $expense_id, ?callable $http = nul
         $upd = $pdo->prepare("UPDATE volunteer_expenses
                                  SET expense_date = ?, amount = ?, category = ?, description = ?, receipt_ref = ?, read_status = ?, read_claimed_at = NULL
                                WHERE id = ? AND read_status = 'reading'");
+        // Another receipt on the same photo: a row of its own, paid from the same place.
         $ins = $pdo->prepare('INSERT INTO volunteer_expenses
-                                (report_id, photo_path, expense_date, amount, category, description, receipt_ref, read_status)
-                              VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+                                (report_id, photo_path, expense_date, amount, category, description, receipt_ref, read_status, funding_source, campaign_id)
+                              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
         foreach ($receipts as $i => $r) {
             $vals = [$r['date'], $r['amount'], $r['category'], $r['description'], $r['receipt_ref'], $r['amount'] === null ? 'failed' : 'read'];
             if ($i === 0) {
                 $upd->execute([...$vals, $expense_id]);
                 if ($upd->rowCount() < 1) { $pdo->rollBack(); return $current(); }   // the admin got there first
             } else {
-                $ins->execute([(int) $row['report_id'], (string) $row['photo_path'], ...$vals]);
+                $ins->execute([(int) $row['report_id'], (string) $row['photo_path'], ...$vals, $row['funding_source'], $row['campaign_id']]);
             }
         }
         $pdo->commit();
+        if ($campaignId > 0) volunteer_expenses_match_types($pdo, $campaignId, (int) $row['report_id']);
         return $receipts[0]['amount'] === null ? 'failed' : 'read';
     } catch (Throwable $e) {
         if ($pdo->inTransaction()) $pdo->rollBack();

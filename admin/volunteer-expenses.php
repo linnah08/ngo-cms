@@ -49,9 +49,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     . ($mailed > 0 ? ' Изпратихме имейл на доброволците (' . $mailed . ').' : ' Имейл до доброволците не беше изпратен — кажете им сами.'));
             }
             if ($incomplete) {
-                flash_set('error', 'Не са отбелязани, защото още има ред без сума или няма какво да се плати: '
+                flash_set('error', 'Не са отбелязани, защото още има ред без сума, ред по кампания без вид разход, или няма какво да се плати: '
                     . implode(', ', array_map(fn($x) => '№ ' . volunteer_report_number_label($x), $incomplete))
-                    . '. Попълнете сумите (или изтрийте излишните редове) и опитайте отново.');
+                    . '. Попълнете сумите и видовете (или изтрийте излишните редове) и опитайте отново.');
             }
             if ($n === 0 && !$incomplete) flash_set('error', 'Нищо не е отбелязано — избраните отчети вече са възстановени.');
         }
@@ -84,8 +84,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $row = $st->fetch(PDO::FETCH_ASSOC);
         if (!$row) {
             flash_set('error', 'Този ред вече не съществува. Презаредете страницата.');
+        } elseif ($row['report_status'] === 'reimbursed' && $action === 'edit_row') {
+            volunteer_expense_save_settled($pdo, $row);
         } elseif ($row['report_status'] === 'reimbursed') {
-            flash_set('error', 'Отчетът вече е възстановен и доброволецът е получил сумата — редовете му не се променят.');
+            flash_set('error', 'Отчетът вече е възстановен и доброволецът е получил сумата — редовете му не се изтриват.');
         } elseif ($row['report_status'] === 'cancelled') {
             flash_set('error', 'Отчетът е анулиран — редовете му не се променят.');
         } elseif ($action === 'delete_row') {
@@ -99,7 +101,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
             flash_set('success', 'Редът е изтрит.');
         } else {
-            volunteer_expense_save_edit($pdo, $id);
+            volunteer_expense_save_edit($pdo, $row);
         }
     } else {
         flash_set('error', 'Непознато действие. Презаредете страницата и опитайте отново.');
@@ -155,25 +157,70 @@ function volunteer_admin_add_photos(PDO $pdo, array $report): void
         . volunteer_report_number_label((int) $report['number']) . '. Проверете прочетените суми.');
 }
 
+/**
+ * The expense type posted for a row, checked against the row's campaign:
+ * ['ok' => true, 'id' => ?int] or ['ok' => false, 'error' => message]. Only a
+ * row paid from a campaign has a type, one of that campaign's; it may keep a
+ * type the campaign has since removed.
+ */
+function volunteer_expense_posted_type(PDO $pdo, array $row): array
+{
+    $cid = (int) ($row['campaign_id'] ?? 0);
+    if ($cid <= 0) return ['ok' => true, 'id' => null];
+    if (!campaign_expense_types($pdo, $cid)) {
+        return ['ok' => false, 'error' => 'Кампанията на този отчет още няма видове разходи. Добавете ги от Кампании → кампанията → „Видове разходи“ и опитайте отново.'];
+    }
+    $type = (int) ($_POST['expense_type_id'] ?? 0);
+    if ($type > 0 && ($type === (int) $row['expense_type_id'] || campaign_expense_type_is_active($pdo, $type, $cid))) {
+        return ['ok' => true, 'id' => $type];
+    }
+    return ['ok' => false, 'error' => 'вида разход'];
+}
+
 /** Save the admin's corrections to one row from $_POST, with a visible error when a value is wrong. */
-function volunteer_expense_save_edit(PDO $pdo, int $id): void
+function volunteer_expense_save_edit(PDO $pdo, array $row): void
 {
     $date   = trim((string) ($_POST['expense_date'] ?? ''));
     $amount = trim(str_replace([',', ' '], ['.', ''], (string) ($_POST['amount'] ?? '')));
-    $cat    = (string) ($_POST['category'] ?? '');
     $desc   = mb_substr(trim((string) ($_POST['description'] ?? '')), 0, 255);
+    $type   = volunteer_expense_posted_type($pdo, $row);
+    if (!$type['ok'] && $type['error'] !== 'вида разход') {
+        flash_set('error', 'Редът не е запазен. ' . $type['error']);
+        return;
+    }
     $errors = [];
     $date_ok = $date === '' || (preg_match('/^\d{4}-\d{2}-\d{2}$/', $date) && checkdate((int) substr($date, 5, 2), (int) substr($date, 8, 2), (int) substr($date, 0, 4)));
     if (!$date_ok) $errors[] = 'датата';
     if ($amount === '' || !is_numeric($amount) || (float) $amount <= 0 || (float) $amount > 99999) $errors[] = 'сумата';
-    if (!isset(VOLUNTEER_CATEGORIES[$cat])) $errors[] = 'вида разход';
+    if (!$type['ok']) $errors[] = 'вида разход';
     if ($errors) {
         flash_set('error', 'Редът не е запазен — проверете ' . implode(', ', $errors) . '.');
     } else {
-        $pdo->prepare("UPDATE volunteer_expenses SET expense_date = ?, amount = ?, category = ?, description = ?, read_status = 'edited' WHERE id = ?")
-            ->execute([$date === '' ? null : $date, round((float) $amount, 2), $cat, $desc, $id]);
+        $pdo->prepare("UPDATE volunteer_expenses SET expense_date = ?, amount = ?, expense_type_id = ?, description = ?, read_status = 'edited' WHERE id = ?")
+            ->execute([$date === '' ? null : $date, round((float) $amount, 2), $type['id'], $desc, (int) $row['id']]);
         flash_set('success', 'Редът е запазен.');
     }
+}
+
+/**
+ * A row of a reimbursed report: the volunteer has been paid, so its date and
+ * amount stay as they are — only the expense type and the description change.
+ */
+function volunteer_expense_save_settled(PDO $pdo, array $row): void
+{
+    if (isset($_POST['amount']) || isset($_POST['expense_date'])) {
+        flash_set('error', 'Отчетът вече е възстановен и доброволецът е получил сумата — датата и сумата не се променят.');
+        return;
+    }
+    $type = volunteer_expense_posted_type($pdo, $row);
+    if (!$type['ok']) {
+        flash_set('error', 'Редът не е запазен. ' . ($type['error'] === 'вида разход' ? 'Изберете вид разход от списъка.' : $type['error']));
+        return;
+    }
+    $desc = mb_substr(trim((string) ($_POST['description'] ?? '')), 0, 255);
+    $pdo->prepare("UPDATE volunteer_expenses SET expense_type_id = ?, description = ?, read_status = 'edited' WHERE id = ?")
+        ->execute([$type['id'], $desc, (int) $row['id']]);
+    flash_set('success', 'Видът и описанието на реда са запазени.');
 }
 
 /**
@@ -236,6 +283,15 @@ if ($reports) {
     $q = $pdo->prepare("SELECT * FROM volunteer_expenses WHERE report_id IN ($in) ORDER BY id");
     $q->execute($ids);
     foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $row) $rows_by_report[(int) $row['report_id']][] = $row;
+}
+// Expense types: each campaign's list for the dropdowns, and the name of every type a row uses (removed ones too).
+$types_by_campaign = [];
+$type_names = [];
+$used_types = array_values(array_unique(array_filter(array_map(fn($x) => (int) $x['expense_type_id'], array_merge([], ...array_values($rows_by_report))))));
+if ($used_types) {
+    $q = $pdo->prepare('SELECT id, label, removed_at FROM campaign_expense_types WHERE id IN (' . implode(',', array_fill(0, count($used_types), '?')) . ')');
+    $q->execute($used_types);
+    foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $t) $type_names[(int) $t['id']] = (string) $t['label'] . ($t['removed_at'] !== null ? ' (махнат)' : '');
 }
 $case_cache = [];
 foreach ($reports as &$r) {
@@ -326,6 +382,8 @@ $read_badge = [
     $_fcamp = $_fv !== null && str_starts_with($_fv, 'campaign:') ? (int) substr($_fv, 9) : null;
     $_fopts = volunteer_funding_options($_fcamp);
     $_fid   = 'source-' . (int) $r['id'];
+    $_types = $_fcamp ? ($types_by_campaign[$_fcamp] ??= campaign_expense_types($pdo, $_fcamp)) : [];
+    $_typed = $_fcamp !== null && $_types && !$cancelled;   // a type dropdown on each row
   ?>
   <?php if ($cancelled): ?>
   <p style="margin:0 0 .75rem;font-size:.9rem;color:#374151;">Източник на парите: <strong><?= $_fv === null ? 'различни по редове' : ($_fv !== '' ? h($_fopts[$_fv] ?? $_fv) : '—') ?></strong></p>
@@ -345,13 +403,19 @@ $read_badge = [
     <?php if ($_fv === null): ?><span id="<?= $_fid ?>-mixed" style="font-size:.85rem;color:#92400e;">Редовете са с различни източници. Изберете един — той ще важи за целия отчет.</span><?php endif; ?>
   </form>
   <?php endif; ?>
+  <?php if ($_fcamp !== null && !$_types && !$cancelled): ?>
+  <div role="alert" style="margin:0 0 .75rem;padding:.75rem 1rem;border:1px solid #f59e0b;border-left:4px solid #b45309;border-radius:6px;background:#fffbeb;color:#78350f;font-size:.9rem;line-height:1.5;">
+    ⚠ Кампанията „<?= h(preg_replace('/^Кампания: /u', '', (string) ($_fopts['campaign:' . $_fcamp] ?? ''))) ?>“ още няма видове разходи. Добавете ги, преди да попълвате разходите по този отчет:
+    <a href="/admin/campaigns.php?edit=<?= (int) $_fcamp ?>#expense-types" style="color:inherit;font-weight:600;">Видове разходи на кампанията</a>.
+  </div>
+  <?php endif; ?>
   <?php if ($done): ?>
-  <p style="margin:0 0 .5rem;font-size:.88rem;color:#374151;">Отчетът е възстановен — можете да промените само източника на парите.</p>
+  <p style="margin:0 0 .5rem;font-size:.88rem;color:#374151;">Отчетът е възстановен — датата и сумата не се променят. Можете да промените източника на парите, вида на разхода и описанието.</p>
   <?php endif; ?>
   <div style="overflow-x:auto;">
   <table style="width:100%;border-collapse:collapse;font-size:.88rem;">
     <thead><tr style="text-align:left;border-bottom:1px solid #e5e7eb;">
-      <th style="padding:.4rem;">Снимка</th><th style="padding:.4rem;">Дата</th><th style="padding:.4rem;">Сума (€)</th><th style="padding:.4rem;">Вид</th><th style="padding:.4rem;">Описание</th><?php if ($open): ?><th style="padding:.4rem;"><span style="position:absolute;left:-9999px;">Действия</span></th><?php endif; ?>
+      <th style="padding:.4rem;">Снимка</th><th style="padding:.4rem;">Дата</th><th style="padding:.4rem;">Сума (€)</th><th style="padding:.4rem;">Вид</th><th style="padding:.4rem;">Описание</th><?php if (!$cancelled): ?><th style="padding:.4rem;"><span style="position:absolute;left:-9999px;">Действия</span></th><?php endif; ?>
     </tr></thead>
     <tbody>
     <?php foreach ($r['rows'] as $row): $b = $read_badge[$row['read_status']] ?? $read_badge['manual']; $fid = 'row-' . (int) $row['id']; ?>
@@ -361,17 +425,26 @@ $read_badge = [
 <?php if ($open): ?>
         <td style="padding:.4rem;"><input form="<?= $fid ?>" type="date" name="expense_date" value="<?= h((string) $row['expense_date']) ?>" aria-label="Дата" style="<?= $inp ?>width:9.5rem;"></td>
         <td style="padding:.4rem;"><input form="<?= $fid ?>" name="amount" inputmode="decimal" required value="<?= h((string) $row['amount']) ?>" aria-label="Сума в евро" style="<?= $inp ?>width:6rem;"></td>
-        <td style="padding:.4rem;"><select form="<?= $fid ?>" name="category" aria-label="Вид разход" style="<?= $inp ?>">
-          <?php foreach (VOLUNTEER_CATEGORIES as $k => $l): ?><option value="<?= h($k) ?>"<?= ($row['category'] ?: 'other') === $k ? ' selected' : '' ?>><?= h($l) ?></option><?php endforeach; ?>
-        </select></td>
-        <td style="padding:.4rem;"><input form="<?= $fid ?>" name="description" maxlength="255" value="<?= h((string) $row['description']) ?>" aria-label="Описание" style="<?= $inp ?>width:100%;min-width:12rem;"></td>
 <?php else: // Reimbursed or cancelled: the amounts are settled, shown as text. ?>
         <td style="padding:.6rem .4rem;"><?= $row['expense_date'] ? h(date('d.m.Y', strtotime((string) $row['expense_date']))) : '—' ?></td>
         <td style="padding:.6rem .4rem;"><?= $row['amount'] !== null ? h(number_format((float) $row['amount'], 2, '.', '')) : '—' ?></td>
-        <td style="padding:.6rem .4rem;"><?= h(VOLUNTEER_CATEGORIES[$row['category'] ?: 'other'] ?? (string) $row['category']) ?></td>
+<?php endif; ?>
+<?php $_tid = (int) $row['expense_type_id']; ?>
+<?php if ($_typed): ?>
+        <td style="padding:.4rem;"><select form="<?= $fid ?>" name="expense_type_id" aria-label="Вид разход" required style="<?= $inp ?><?= $_tid ? '' : 'border:2px solid #b45309;' ?>">
+          <?php if (!$_tid): ?><option value="" selected disabled>— изберете вид —</option><?php endif; ?>
+          <?php if ($_tid && !in_array($_tid, array_column($_types, 'id'), true)): ?><option value="<?= $_tid ?>" selected><?= h($type_names[$_tid] ?? '?') ?></option><?php endif; ?>
+          <?php foreach ($_types as $t): ?><option value="<?= $t['id'] ?>"<?= $_tid === $t['id'] ? ' selected' : '' ?>><?= h($t['label']) ?></option><?php endforeach; ?>
+        </select></td>
+<?php else: // No campaign, or a campaign still without types: no type to pick. ?>
+        <td style="padding:.6rem .4rem;"><?= $_tid ? h($type_names[$_tid] ?? '—') : '—' ?></td>
+<?php endif; ?>
+<?php if (!$cancelled): ?>
+        <td style="padding:.4rem;"><input form="<?= $fid ?>" name="description" maxlength="255" value="<?= h((string) $row['description']) ?>" aria-label="Описание" style="<?= $inp ?>width:100%;min-width:12rem;"></td>
+<?php else: ?>
         <td style="padding:.6rem .4rem;"><?= $row['description'] !== null && $row['description'] !== '' ? h((string) $row['description']) : '—' ?></td>
 <?php endif; ?>
-<?php if ($open): ?>
+<?php if (!$cancelled): ?>
         <td style="padding:.4rem;">
           <form id="<?= $fid ?>" method="post" style="margin:0;">
             <?= csrf_field() ?><input type="hidden" name="action" value="edit_row"><input type="hidden" name="expense_id" value="<?= (int) $row['id'] ?>">
@@ -380,6 +453,7 @@ $read_badge = [
             <?php endforeach; ?>
             <button type="submit" style="<?= $btn2 ?>">Запази</button>
           </form>
+          <?php if ($open): ?>
           <form method="post" style="margin:.35rem 0 0;">
             <?= csrf_field() ?><input type="hidden" name="action" value="delete_row"><input type="hidden" name="expense_id" value="<?= (int) $row['id'] ?>">
             <?php foreach (['status' => $f_status, 'case' => $f_case ?: '', 'volunteer' => $f_vol ?: '', 'report' => $f_report ?: ''] as $k => $val): ?>
@@ -387,6 +461,7 @@ $read_badge = [
             <?php endforeach; ?>
             <button type="submit" style="<?= $btn2 ?>color:#9b2c1f;" data-confirm="Да изтрия ли този ред? Ако снимката не е нужна за друг ред, изтривам и нея." data-confirm-ok="Изтрий">Изтрий</button>
           </form>
+          <?php endif; ?>
         </td>
 <?php endif; ?>
       </tr>

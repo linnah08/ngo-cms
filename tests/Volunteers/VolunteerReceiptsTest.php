@@ -165,10 +165,17 @@ final class VolunteerReceiptsTest extends TestCase
         $this->assertNull($out[0]['date']);
     }
 
-    public function test_unknown_category_becomes_other(): void
+    public function test_category_is_kept_as_a_hint_for_the_campaign_type(): void
     {
-        $out = volunteer_receipt_parse_response('[{"date":"2026-11-29","amount":3,"category":"кафе","description":"x"}]');
-        $this->assertSame('other', $out[0]['category']);
+        $out = volunteer_receipt_parse_response('[{"date":"2026-11-29","amount":3,"category":"  лична   карта ","description":"x"},{"amount":2,"description":"y"}]');
+        $this->assertSame('лична карта', $out[0]['category']);
+        $this->assertNull($out[1]['category'], 'no word from the reader: no hint');
+    }
+
+    public function test_prompt_offers_the_campaign_types_when_known(): void
+    {
+        $this->assertStringContainsString('"глоба", "лична карта"', volunteer_receipt_system_prompt(['глоба', 'лична карта']));
+        $this->assertStringContainsString('plain lower-case Bulgarian words', volunteer_receipt_system_prompt());
     }
 
     public function test_read_fills_row(): void

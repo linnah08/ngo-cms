@@ -160,4 +160,39 @@ final class CampaignAdminTest extends TestCase
         $this->assertStringContainsString('Разход, ред 1', $r['body']);
         $this->assertNull(campaign_by_slug($slug), 'nothing is half-saved');
     }
+
+    public function testExpenseTypesSaveWithTheCampaign(): void
+    {
+        $id = $this->campaign('С видове разходи');
+        $c  = campaign_by_id($id);
+        $post = ['action' => 'save', 'id' => $id, 'slug' => $c['slug'], 'title' => $c['title'], 'goal_eur' => '100', 'status' => 'active',
+                 'type_id' => ['', ''], 'type_label' => ['лична карта', 'глоба'], 'type_label_en' => ['ID card', 'fine']];
+        $r = run_admin_page('admin/campaigns.php', $post);
+        $this->assertSame(302, $r['status'], $r['body']);
+        $types = campaign_expense_types(get_pdo(), $id);
+        $this->assertSame(['лична карта', 'глоба'], array_column($types, 'label'));
+        $this->assertSame(['ID card', 'fine'], array_column($types, 'label_en'));
+
+        $body = run_admin_page('admin/campaigns.php', [], ['method' => 'GET', 'get' => ['edit' => (string) $id]])['body'];
+        $this->assertStringContainsString('id="expense-types"', $body);
+        $this->assertStringContainsString('value="лична карта"', $body);
+        $this->assertStringContainsString('data-translate-from="typ0l"', $body);
+        $this->assertStringNotContainsString('още няма видове разходи', $body);
+
+        // A repeated name stops the whole save, with the row named.
+        $post['type_label'] = ['глоба', 'Глоба'];
+        $post['title'] = 'Друго заглавие';
+        $r = run_admin_page('admin/campaigns.php', $post);
+        $this->assertSame(200, $r['status']);
+        $this->assertStringContainsString('вече го има', $r['body']);
+        $this->assertSame('С видове разходи', campaign_by_id($id)['title']);
+        $this->assertCount(2, campaign_expense_types(get_pdo(), $id));
+    }
+
+    public function testNewCampaignFormSaysTypesAreNeeded(): void
+    {
+        $body = run_admin_page('admin/campaigns.php', [], ['method' => 'GET', 'get' => ['new' => '1']])['body'];
+        $this->assertStringContainsString('още няма видове разходи', $body);
+        $this->assertStringContainsString('name="type_label[]"', $body);
+    }
 }
