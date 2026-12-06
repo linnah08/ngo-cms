@@ -70,13 +70,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } else {
             volunteer_admin_add_photos($pdo, $report);
         }
-    } elseif ($action === 'delete_row' || $action === 'edit_row') {
+    } elseif ($action === 'delete_row' || $action === 'edit_row' || $action === 'edit_source') {
         $id = (int) ($_POST['expense_id'] ?? 0);
         $st = $pdo->prepare('SELECT e.*, r.status AS report_status FROM volunteer_expenses e JOIN volunteer_reports r ON r.id = e.report_id WHERE e.id = ?');
         $st->execute([$id]);
         $row = $st->fetch(PDO::FETCH_ASSOC);
         if (!$row) {
             flash_set('error', 'Този ред вече не съществува. Презаредете страницата.');
+        } elseif ($action === 'edit_source' && $row['report_status'] !== 'cancelled') {
+            // Which money paid for it is bookkeeping, often settled after the
+            // transfer — so it stays editable once the report is reimbursed.
+            volunteer_expense_save_source($pdo, $id);
         } elseif ($row['report_status'] === 'reimbursed') {
             flash_set('error', 'Отчетът вече е възстановен и доброволецът е получил сумата — редовете му не се променят.');
         } elseif ($row['report_status'] === 'cancelled') {
@@ -165,6 +169,19 @@ function volunteer_expense_save_edit(PDO $pdo, int $id): void
             ->execute([$date === '' ? null : $date, round((float) $amount, 2), $cat, $desc, $funding['source'], $funding['campaign_id'], $id]);
         flash_set('success', 'Редът е запазен.');
     }
+}
+
+/** Save only where one row's money came from; every other posted field is ignored. */
+function volunteer_expense_save_source(PDO $pdo, int $id): void
+{
+    $funding = volunteer_funding_parse((string) ($_POST['funding_source'] ?? ''));
+    if ($funding === null) {
+        flash_set('error', 'Източникът не е запазен — изберете го отново от списъка.');
+        return;
+    }
+    $pdo->prepare('UPDATE volunteer_expenses SET funding_source = ?, campaign_id = ? WHERE id = ?')
+        ->execute([$funding['source'], $funding['campaign_id'], $id]);
+    flash_set('success', 'Източникът е запазен.');
 }
 
 // ── Filters ──────────────────────────────────────────────────────────────────
@@ -263,7 +280,7 @@ $read_badge = [
 <?php endif; ?>
 
 <?php foreach ($reports as $r): $label = volunteer_report_number_label((int) $r['number']); $done = $r['status'] === 'reimbursed'; $cancelled = $r['status'] === 'cancelled'; $open = $r['status'] === 'submitted'; ?>
-<section style="<?= $card ?><?= $open ? '' : 'opacity:.75;' ?>" aria-label="Отчет № <?= h($label) ?>">
+<section style="<?= $card ?><?= $cancelled ? 'opacity:.75;' : '' ?>" aria-label="Отчет № <?= h($label) ?>">
   <div style="display:flex;flex-wrap:wrap;gap:.5rem 1.25rem;align-items:center;margin-bottom:.75rem;">
     <?php if ($open): ?>
       <input type="checkbox" class="row-cb" value="<?= (int) $r['id'] ?>" aria-label="Избери отчет № <?= h($label) ?>" style="width:20px;height:20px;">
@@ -282,6 +299,9 @@ $read_badge = [
     <span>Основание: <strong id="ref-<?= (int) $r['id'] ?>"><?= h(volunteer_transfer_reference((int) $r['number'])) ?></strong>
       <button type="button" style="<?= $btn2 ?>min-height:30px;padding:.15rem .5rem;" data-copy-text="<?= h(volunteer_transfer_reference((int) $r['number'])) ?>">Копирай</button></span>
   </div>
+  <?php if ($done): ?>
+  <p style="margin:0 0 .5rem;font-size:.88rem;color:#374151;">Отчетът е възстановен — можете да промените само източника на всеки ред.</p>
+  <?php endif; ?>
   <div style="overflow-x:auto;">
   <table style="width:100%;border-collapse:collapse;font-size:.88rem;">
     <thead><tr style="text-align:left;border-bottom:1px solid #e5e7eb;">
@@ -292,24 +312,37 @@ $read_badge = [
       <tr style="border-bottom:1px solid #f1f5f9;vertical-align:top;">
         <td style="padding:.4rem;"><a href="/admin/volunteer-receipt.php?id=<?= (int) $row['id'] ?>" target="_blank" rel="noopener">Виж снимката</a><br>
           <span style="display:inline-block;margin-top:.25rem;padding:.1rem .45rem;border-radius:999px;font-size:.75rem;font-weight:600;color:<?= $b[1] ?>;background:<?= $b[2] ?>;"><?= h($b[0]) ?></span></td>
+<?php if ($open): ?>
         <td style="padding:.4rem;"><input form="<?= $fid ?>" type="date" name="expense_date" value="<?= h((string) $row['expense_date']) ?>" aria-label="Дата" style="<?= $inp ?>width:9.5rem;"></td>
         <td style="padding:.4rem;"><input form="<?= $fid ?>" name="amount" inputmode="decimal" required value="<?= h((string) $row['amount']) ?>" aria-label="Сума в евро" style="<?= $inp ?>width:6rem;"></td>
         <td style="padding:.4rem;"><select form="<?= $fid ?>" name="category" aria-label="Вид разход" style="<?= $inp ?>">
           <?php foreach (VOLUNTEER_CATEGORIES as $k => $l): ?><option value="<?= h($k) ?>"<?= ($row['category'] ?: 'other') === $k ? ' selected' : '' ?>><?= h($l) ?></option><?php endforeach; ?>
         </select></td>
         <td style="padding:.4rem;"><input form="<?= $fid ?>" name="description" maxlength="255" value="<?= h((string) $row['description']) ?>" aria-label="Описание" style="<?= $inp ?>width:100%;min-width:12rem;"></td>
+<?php else: // Reimbursed or cancelled: the amounts are settled, shown as text. ?>
+        <td style="padding:.6rem .4rem;"><?= $row['expense_date'] ? h(date('d.m.Y', strtotime((string) $row['expense_date']))) : '—' ?></td>
+        <td style="padding:.6rem .4rem;"><?= $row['amount'] !== null ? h(number_format((float) $row['amount'], 2, '.', '')) : '—' ?></td>
+        <td style="padding:.6rem .4rem;"><?= h(VOLUNTEER_CATEGORIES[$row['category'] ?: 'other'] ?? (string) $row['category']) ?></td>
+        <td style="padding:.6rem .4rem;"><?= $row['description'] !== null && $row['description'] !== '' ? h((string) $row['description']) : '—' ?></td>
+<?php endif; ?>
+        <?php $_fv = volunteer_funding_value($row); $_fopts = volunteer_funding_options(isset($row['campaign_id']) ? (int) $row['campaign_id'] : null); ?>
+<?php if ($cancelled): ?>
+        <td style="padding:.6rem .4rem;"><?= $_fv !== '' ? h($_fopts[$_fv] ?? $_fv) : '—' ?></td>
+        <td style="padding:.4rem;"></td>
+<?php else: ?>
         <td style="padding:.4rem;"><select form="<?= $fid ?>" name="funding_source" aria-label="Източник на парите" style="<?= $inp ?>">
           <option value="">—</option>
-          <?php $_fv = volunteer_funding_value($row); foreach (volunteer_funding_options(isset($row['campaign_id']) ? (int) $row['campaign_id'] : null) as $k => $l): ?><option value="<?= h($k) ?>"<?= $_fv === $k ? ' selected' : '' ?>><?= h($l) ?></option><?php endforeach; ?>
+          <?php foreach ($_fopts as $k => $l): ?><option value="<?= h($k) ?>"<?= $_fv === $k ? ' selected' : '' ?>><?= h($l) ?></option><?php endforeach; ?>
         </select></td>
         <td style="padding:.4rem;">
           <form id="<?= $fid ?>" method="post" style="margin:0;">
-            <?= csrf_field() ?><input type="hidden" name="action" value="edit_row"><input type="hidden" name="expense_id" value="<?= (int) $row['id'] ?>">
+            <?= csrf_field() ?><input type="hidden" name="action" value="<?= $open ? 'edit_row' : 'edit_source' ?>"><input type="hidden" name="expense_id" value="<?= (int) $row['id'] ?>">
             <?php foreach (['status' => $f_status, 'case' => $f_case ?: '', 'volunteer' => $f_vol ?: '', 'report' => $f_report ?: ''] as $k => $val): ?>
               <input type="hidden" name="return_<?= $k ?>" value="<?= h((string) $val) ?>">
             <?php endforeach; ?>
-            <button type="submit" style="<?= $btn2 ?>">Запази</button>
+            <button type="submit" style="<?= $btn2 ?>"<?= $open ? '' : ' aria-label="Запази източника"' ?>>Запази</button>
           </form>
+  <?php if ($open): ?>
           <form method="post" style="margin:.35rem 0 0;">
             <?= csrf_field() ?><input type="hidden" name="action" value="delete_row"><input type="hidden" name="expense_id" value="<?= (int) $row['id'] ?>">
             <?php foreach (['status' => $f_status, 'case' => $f_case ?: '', 'volunteer' => $f_vol ?: '', 'report' => $f_report ?: ''] as $k => $val): ?>
@@ -317,7 +350,9 @@ $read_badge = [
             <?php endforeach; ?>
             <button type="submit" style="<?= $btn2 ?>color:#9b2c1f;" data-confirm="Да изтрия ли този ред? Ако снимката не е нужна за друг ред, изтривам и нея." data-confirm-ok="Изтрий">Изтрий</button>
           </form>
+  <?php endif; ?>
         </td>
+<?php endif; ?>
       </tr>
     <?php endforeach; ?>
     </tbody>

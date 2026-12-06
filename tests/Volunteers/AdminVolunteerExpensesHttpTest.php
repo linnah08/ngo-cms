@@ -239,6 +239,64 @@ final class AdminVolunteerExpensesHttpTest extends TestCase
         $this->assertNotSame('', $this->messages($res, 'error'));
     }
 
+    public function test_source_of_a_reimbursed_row_can_still_change(): void
+    {
+        $r = $this->report(['5.00']);
+        volunteer_reports_mark_reimbursed(self::$pdo, [$r['report']], 0, false);
+        // Anything besides the source in the request is ignored, never saved.
+        $res = run_admin_page('admin/volunteer-expenses.php', ['action' => 'edit_source', 'expense_id' => (string) $r['rows'][0],
+            'funding_source' => 'bazaar', 'amount' => '99', 'category' => 'food']);
+        $this->assertSame(302, $res['status'], $res['body']);
+        $row = self::$pdo->query('SELECT * FROM volunteer_expenses WHERE id = ' . $r['rows'][0])->fetch(PDO::FETCH_ASSOC);
+        $this->assertSame('bazaar', $row['funding_source']);
+        $this->assertSame('5.00', $row['amount']);
+        $this->assertSame('transport', $row['category']);
+        $this->assertSame('read', $row['read_status'], 'the amounts were not touched');
+        $this->assertSame('', $this->messages($res, 'error'));
+    }
+
+    public function test_source_edit_rejects_an_unknown_source(): void
+    {
+        $r = $this->report(['5.00']);
+        volunteer_reports_mark_reimbursed(self::$pdo, [$r['report']], 0, false);
+        self::$pdo->exec("UPDATE volunteer_expenses SET funding_source = 'program' WHERE id = " . $r['rows'][0]);
+        $res = run_admin_page('admin/volunteer-expenses.php', ['action' => 'edit_source', 'expense_id' => (string) $r['rows'][0], 'funding_source' => 'campaign:999999999']);
+        $this->assertSame('program', self::$pdo->query('SELECT funding_source FROM volunteer_expenses WHERE id = ' . $r['rows'][0])->fetchColumn());
+        $this->assertNotSame('', $this->messages($res, 'error'));
+    }
+
+    public function test_source_of_a_cancelled_row_is_locked(): void
+    {
+        $r = $this->report(['5.00']);
+        run_admin_page('admin/volunteer-expenses.php', ['action' => 'cancel_report', 'report_id' => (string) $r['report']]);
+        $res = run_admin_page('admin/volunteer-expenses.php', ['action' => 'edit_source', 'expense_id' => (string) $r['rows'][0], 'funding_source' => 'bazaar']);
+        $this->assertNull(self::$pdo->query('SELECT funding_source FROM volunteer_expenses WHERE id = ' . $r['rows'][0])->fetchColumn());
+        $this->assertNotSame('', $this->messages($res, 'error'));
+    }
+
+    public function test_reimbursed_report_shows_only_the_source_as_editable(): void
+    {
+        $r = $this->report(['5.00']);
+        volunteer_reports_mark_reimbursed(self::$pdo, [$r['report']], 0, false);
+        $body = $this->page(['report' => (string) $r['report']]);
+        $this->assertStringContainsString('name="funding_source"', $body);
+        $this->assertStringContainsString('value="edit_source"', $body);
+        $this->assertStringContainsString('можете да промените само източника', $body);
+        $this->assertStringNotContainsString('name="amount"', $body);
+        $this->assertStringNotContainsString('value="delete_row"', $body);
+        $this->assertStringNotContainsString('value="edit_row"', $body);
+    }
+
+    public function test_cancelled_report_shows_no_controls(): void
+    {
+        $r = $this->report(['5.00']);
+        run_admin_page('admin/volunteer-expenses.php', ['action' => 'cancel_report', 'report_id' => (string) $r['report']]);
+        $body = $this->page(['report' => (string) $r['report']]);
+        $this->assertStringNotContainsString('name="funding_source"', $body);
+        $this->assertStringNotContainsString('name="amount"', $body);
+        $this->assertStringNotContainsString('value="delete_row"', $body);
+    }
+
     public function test_cancel_report_marks_it_and_frees_the_limit(): void
     {
         $r = $this->report(['100.00'], 'Анулиран Т.', 150.0);
