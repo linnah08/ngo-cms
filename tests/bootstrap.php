@@ -65,6 +65,37 @@ if (file_exists($root . '/db.config.php')) {
     require_once $root . '/db.config.php';
 }
 
+// ── One test run per database at a time ──────────────────────────────────────
+// Tests set up fixed rows (a test admin with a known email, settings, rate-limit
+// counters) and clean them up again. Two runs on the same database at once —
+// several worktrees share one local DB — delete each other's rows mid-test, which
+// showed up as "Duplicate entry" errors and random failures in the password,
+// login and certificate tests. So a run takes a MySQL lock named after its
+// database and holds it until the process ends; a second run waits for it.
+// A test PHPUnit runs in a separate process loads this file again: it inherits
+// NGO_TEST_DB_LOCK_HELD from the run that holds the lock, and must not wait on
+// its own parent.
+if (defined('DB_HOST') && getenv('NGO_TEST_DB_LOCK_HELD') !== DB_NAME) {
+    try {
+        $lock_pdo = new PDO('mysql:host=' . DB_HOST . ';dbname=' . DB_NAME . ';charset=utf8mb4', DB_USER, DB_PASS,
+            [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+        $lock_name = substr('phpunit:' . DB_NAME, 0, 64);
+        $lock_take = static fn(int $wait): bool => (int) $lock_pdo->query('SELECT GET_LOCK(' . $lock_pdo->quote($lock_name) . ', ' . $wait . ')')->fetchColumn() === 1;
+        if (!$lock_take(0)) {
+            fwrite(STDERR, "Another test run is using the database " . DB_NAME . " — waiting for it to finish (up to 15 minutes)…\n");
+            if (!$lock_take(900)) {
+                fwrite(STDERR, "Still busy after 15 minutes. Stopping, so the two runs don't break each other's tests.\n");
+                exit(1);
+            }
+        }
+        $GLOBALS['_test_db_lock'] = $lock_pdo;   // the lock lives as long as this connection
+        putenv('NGO_TEST_DB_LOCK_HELD=' . DB_NAME);
+        unset($lock_pdo, $lock_name, $lock_take);
+    } catch (PDOException) {
+        // No database reachable: the DB tests skip themselves.
+    }
+}
+
 // ── Core site config + mailer ─────────────────────────────────────────────────
 require_once $root . '/config.php';
 require_once $root . '/includes/mailer.php';
