@@ -62,8 +62,8 @@ final class CampaignHomeTest extends TestCase
         $html = $this->renderBlock(['campaigns' => [$a, $b], 'campaign' => [], 'campaign_url' => '']);
         $this->assertStringContainsString('href="/kampanii/' . $a['slug'] . '/"', $html);
         $this->assertStringContainsString('href="/kampanii/' . $b['slug'] . '/"', $html);
-        $this->assertSame(2, substr_count($html, 'role="progressbar"'));
-        $this->assertStringContainsString('aria-valuenow="25"', $html);
+        $this->assertSame(2, substr_count($html, '<div aria-hidden="true" style="height:.5rem'), 'one bar per card (decorative inside the link)');
+        $this->assertStringContainsString('25%', $html);
         $this->assertStringContainsString('href="/kampanii/"', $html, 'a link to all campaigns');
         $en = $this->renderBlock(['campaigns' => [$a], 'campaign' => [], 'campaign_url' => ''], 'en');
         $this->assertStringContainsString('href="/en/campaigns/' . $a['slug'] . '/"', $en);

@@ -204,7 +204,7 @@ final class CampaignsDbTest extends TestCase
 
     public function testLegacyPlaceholderFilledFromEncryptedSettings(): void
     {
-        $keys = ['campaign_title', 'campaign_title_en', 'campaign_target_eur', 'campaign_active'];
+        $keys = ['campaign_title', 'campaign_title_en', 'campaign_target_eur', 'campaign_active', 'campaign_description', 'campaign_description_en'];
         $saved = [];
         foreach ($keys as $k) $saved[$k] = setting_is_set($k) ? setting_get($k) : null;
         $slug = 'test-legacy-' . bin2hex(random_bytes(3));
@@ -215,7 +215,9 @@ final class CampaignsDbTest extends TestCase
             setting_set('campaign_title', 'Помогни на Лафетки');
             setting_set('campaign_title_en', 'Help Lafetki');
             setting_set('campaign_target_eur', '4200');
-            setting_set('campaign_active', '0');
+            setting_set('campaign_active', '1');
+            setting_set('campaign_description', '<p>Стар текст</p>');
+            setting_set('campaign_description_en', '<p>Old text</p>');
 
             campaign_fill_legacy($slug);
 
@@ -223,7 +225,9 @@ final class CampaignsDbTest extends TestCase
             $this->assertSame('Помогни на Лафетки', $c['title']);
             $this->assertSame('Help Lafetki', $c['title_en']);
             $this->assertSame(4200.0, (float) $c['goal_eur']);
-            $this->assertSame('completed', $c['status']);
+            $this->assertSame('completed', $c['status'], 'the old campaign keeps its own page; here it is history only');
+            $this->assertSame('<p>Стар текст</p>', $c['text']);
+            $this->assertSame('<p>Old text</p>', $c['text_en']);
 
             // Once filled, an admin's later edits are never overwritten.
             setting_set('campaign_title', 'Друго');
@@ -242,5 +246,83 @@ final class CampaignsDbTest extends TestCase
         $this->assertNull(campaign_delete_blocker($c));
         $this->makeVolunteerExpense($c, 'submitted', 5.0, 'x');
         $this->assertStringContainsString('разходи на доброволци', (string) campaign_delete_blocker($c));
+    }
+
+    public function testLegacyFillNeverThrows(): void
+    {
+        $saved = setting_is_set('campaign_target_eur') ? setting_get('campaign_target_eur') : null;
+        $slug = 'test-legacy-' . bin2hex(random_bytes(3));
+        self::$pdo->prepare("INSERT INTO campaigns (slug,title,text,text_en,goal_eur,status) VALUES (?, '', '', '', 5000, 'completed')")->execute([$slug]);
+        self::$campaign_ids[] = (int) self::$pdo->lastInsertId();
+        try {
+            setting_set('campaign_target_eur', '99999999999999999');
+            campaign_fill_legacy($slug);   // must not throw: it runs on every page that lists campaigns
+            $this->assertNotSame('', campaign_by_slug($slug)['title']);
+        } finally {
+            if ($saved === null) setting_delete('campaign_target_eur'); else setting_set('campaign_target_eur', $saved);
+        }
+    }
+
+    public function testNewPledgeOrderIsTaggedToTheOldCampaign(): void
+    {
+        require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/pledge_documents.php';
+        $legacy = campaign_by_slug(CAMPAIGN_LEGACY_SLUG);
+        if (!$legacy) $this->markTestSkipped('This site never had the old single campaign.');
+        $num = 'CP-T' . bin2hex(random_bytes(4));
+        $id = pledge_ensure_order_row(self::$pdo, ['pledge_number' => $num, 'name' => 'Т', 'email' => 't@example.test', 'amount_eur' => 10, 'created_at' => date('Y-m-d H:i:s')]);
+        self::$order_ids[] = $id;
+        $st = self::$pdo->prepare('SELECT campaign_id FROM orders WHERE id = ?');
+        $st->execute([$id]);
+        $this->assertSame((int) $legacy['id'], (int) $st->fetchColumn());
+    }
+
+    public function testSaveRejectsImpossibleDatesAndHugeAmounts(): void
+    {
+        foreach ([['end_date' => '2026-02-31'], ['goal_eur' => 1e12], ['goal_eur' => INF], ['goal_eur' => NAN]] as $bad) {
+            try {
+                $this->makeCampaign($bad);
+                $this->fail('accepted ' . json_encode($bad));
+            } catch (InvalidArgumentException $e) {
+                $this->assertNotSame('', $e->getMessage());
+            }
+        }
+    }
+
+    public function testExpenseRowsAreCheckedNotSilentlyDropped(): void
+    {
+        $this->assertSame([], campaign_expenses_clean([['date' => '', 'label' => '', 'label_en' => '', 'amount' => '']]), 'empty rows are left out');
+        foreach ([
+            ['date' => '2026-02-31', 'label' => 'Х', 'amount' => '5'],
+            ['date' => '2026-11-01', 'label' => '', 'amount' => '5'],
+            ['date' => '2026-11-01', 'label' => 'Х', 'amount' => '0'],
+            ['date' => '2026-11-01', 'label' => 'Х', 'amount' => '1e9'],
+            ['date' => '', 'label' => 'Х', 'amount' => '5'],
+        ] as $bad) {
+            try {
+                campaign_expenses_clean([$bad]);
+                $this->fail('accepted ' . json_encode($bad, JSON_UNESCAPED_UNICODE));
+            } catch (InvalidArgumentException $e) {
+                $this->assertStringContainsString('ред 1', $e->getMessage());
+            }
+        }
+    }
+
+    public function testTaggedRowKeepsItsCampaignWhenTheModuleIsOff(): void
+    {
+        $done = $this->makeCampaign(['status' => 'completed']);
+        $this->assertArrayHasKey("campaign:$done", volunteer_funding_options($done, false));
+        $this->assertArrayNotHasKey("campaign:$done", volunteer_funding_options(null, false));
+        $open = $this->makeCampaign(['status' => 'active']);
+        $this->assertArrayNotHasKey("campaign:$open", volunteer_funding_options(null, false), 'module off: no new campaign tags offered');
+        $this->assertArrayHasKey("campaign:$open", volunteer_funding_options(null, true));
+    }
+
+    public function testCompactBarIsHiddenFromScreenReaders(): void
+    {
+        $c = ['goal_eur' => 100];
+        $compact = campaign_progress_html($c, 50, 'bg', true);
+        $this->assertStringNotContainsString('role="progressbar"', $compact);
+        $this->assertStringContainsString('aria-hidden="true"', $compact);
+        $this->assertStringContainsString('role="progressbar"', campaign_progress_html($c, 50, 'bg'));
     }
 }

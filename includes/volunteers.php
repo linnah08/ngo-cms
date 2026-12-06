@@ -367,14 +367,16 @@ function volunteer_reports_mark_reimbursed(PDO $pdo, array $report_ids, int $adm
  *
  * @return array<string, string> value => label
  */
-function volunteer_funding_options(?int $currentCampaignId = null): array
+function volunteer_funding_options(?int $currentCampaignId = null, ?bool $campaignsOn = null): array
 {
     $opts = VOLUNTEER_FUNDING_SOURCES;
-    if (feature_enabled('campaign')) {
-        require_once __DIR__ . '/campaigns.php';
-        foreach (campaigns_for_tagging($currentCampaignId) as $c) {
-            $opts['campaign:' . (int) $c['id']] = 'Кампания: ' . $c['title'];
-        }
+    $campaignsOn ??= feature_enabled('campaign');
+    if (!$campaignsOn && !$currentCampaignId) return $opts;
+    require_once __DIR__ . '/campaigns.php';
+    // Module off: no new tags, but a row keeps the one it has (saving it must not clear it).
+    $list = $campaignsOn ? campaigns_for_tagging($currentCampaignId) : array_filter([campaign_by_id((int) $currentCampaignId)]);
+    foreach ($list as $c) {
+        $opts['campaign:' . (int) $c['id']] = 'Кампания: ' . $c['title'];
     }
     return $opts;
 }

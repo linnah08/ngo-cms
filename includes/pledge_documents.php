@@ -12,6 +12,7 @@
  */
 function pledge_ensure_order_row(PDO $pdo, array $pledge): int
 {
+    require_once __DIR__ . '/campaigns.php';
     $stmt = $pdo->prepare("SELECT id FROM orders WHERE order_number = ? AND type = 'pledge'");
     $stmt->execute([$pledge['pledge_number']]);
     $existing = $stmt->fetchColumn();
@@ -30,8 +31,8 @@ function pledge_ensure_order_row(PDO $pdo, array $pledge): int
         INSERT IGNORE INTO orders
             (order_number, type, status, customer_name, customer_email,
              items, subtotal_eur, shipping_eur, total_eur,
-             payment_method, payment_status, invoice_data, created_at)
-        VALUES (?, 'pledge', 'confirmed', ?, ?, ?, ?, 0, ?, 'card', 'paid', ?, ?)
+             payment_method, payment_status, invoice_data, created_at, campaign_id)
+        VALUES (?, 'pledge', 'confirmed', ?, ?, ?, ?, 0, ?, 'card', 'paid', ?, ?, ?)
     ")->execute([
         $pledge['pledge_number'],
         $pledge['name'],
@@ -41,6 +42,7 @@ function pledge_ensure_order_row(PDO $pdo, array $pledge): int
         (float)$pledge['amount_eur'],
         json_encode(['donor_type' => 'individual']),
         $pledge['created_at'],
+        campaign_legacy_id(),   // the pledge counts on the old campaign's entry in Кампании
     ]);
 
     $new_id = (int)$pdo->lastInsertId();

@@ -68,6 +68,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $rows = campaign_expense_rows_from_post($_POST);
         if ($id !== null && !campaign_by_id($id)) $id = null;
         try {
+            campaign_expenses_clean($rows);   // check the rows first, so nothing is half-saved
             $id = campaign_save($data, $id);
             campaign_expenses_replace($id, $rows);
             flash_set('success', 'Кампанията е запазена.');

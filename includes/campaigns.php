@@ -13,6 +13,9 @@
 require_once dirname(__DIR__) . '/admin/includes/db.php';
 require_once __DIR__ . '/volunteers.php';
 
+const CAMPAIGN_MAX_GOAL    = 99999999.0;   // DECIMAL(10,2)
+const CAMPAIGN_MAX_EXPENSE = 999999.0;
+
 const CAMPAIGN_STATUSES = [
     'draft'     => 'Чернова',
     'active'    => 'Активна',
@@ -36,15 +39,36 @@ function campaign_fill_legacy(string $slug = CAMPAIGN_LEGACY_SLUG): void
     $id = $stmt->fetchColumn();
     if ($id === false) return;
 
-    require_once __DIR__ . '/settings.php';
-    $goal = (float) setting_get('campaign_target_eur', '0');
-    $pdo->prepare('UPDATE campaigns SET title = ?, title_en = ?, goal_eur = ?, status = ? WHERE id = ?')->execute([
-        setting_get('campaign_title') ?: 'Кампания',
-        setting_get('campaign_title_en'),
-        $goal > 0 ? $goal : 5000,
-        setting_get('campaign_active', '0') === '1' ? 'active' : 'completed',
-        (int) $id,
-    ]);
+    // Runs on every page that lists campaigns: a failure here is logged, never shown.
+    try {
+        require_once __DIR__ . '/settings.php';
+        $goal = (float) setting_get('campaign_target_eur', '0');
+        // Always „Завършена“: the old campaign keeps its own page and checkout
+        // (/campaign/), so here it is history — never a second „Дари“ for it.
+        $pdo->prepare("UPDATE campaigns SET title = ?, title_en = ?, text = ?, text_en = ?, goal_eur = ?, status = 'completed' WHERE id = ?")->execute([
+            setting_get('campaign_title') ?: 'Кампания',
+            setting_get('campaign_title_en'),
+            setting_get('campaign_description'),
+            setting_get('campaign_description_en'),
+            is_finite($goal) && $goal > 0 && $goal <= CAMPAIGN_MAX_GOAL ? $goal : 5000,
+            (int) $id,
+        ]);
+    } catch (Throwable $e) {
+        error_log('campaign_fill_legacy: ' . $e->getMessage());
+    }
+}
+
+/** The old campaign's id, for tagging its pledge orders; null when this site never had one. */
+function campaign_legacy_id(): ?int
+{
+    try {
+        $st = get_pdo()->prepare('SELECT id FROM campaigns WHERE slug = ?');
+        $st->execute([CAMPAIGN_LEGACY_SLUG]);
+        $id = $st->fetchColumn();
+        return $id === false ? null : (int) $id;
+    } catch (Throwable) {
+        return null;   // before migration 060
+    }
 }
 
 function campaigns_boot(): void
@@ -171,13 +195,13 @@ function campaign_save(array $d, ?int $id = null): int
     if ($title === '') {
         throw new InvalidArgumentException('Въведи заглавие на кампанията.');
     }
-    if ($goal <= 0) {
-        throw new InvalidArgumentException('Целта трябва да е сума над 0 €.');
+    if (!is_finite($goal) || $goal <= 0 || $goal > CAMPAIGN_MAX_GOAL) {
+        throw new InvalidArgumentException('Целта трябва да е сума над 0 € и под 100 милиона €.');
     }
     if (!array_key_exists($status, CAMPAIGN_STATUSES)) {
         throw new InvalidArgumentException('Невалидно състояние на кампанията.');
     }
-    if ($end !== '' && !preg_match('/^\d{4}-\d{2}-\d{2}$/', $end)) {
+    if ($end !== '' && !campaign_valid_date($end)) {
         throw new InvalidArgumentException('Невалидна крайна дата.');
     }
 
@@ -204,6 +228,36 @@ function campaign_save(array $d, ?int $id = null): int
     return $id;
 }
 
+function campaign_valid_date(string $d): bool
+{
+    return (bool) preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $d, $m) && checkdate((int) $m[2], (int) $m[3], (int) $m[1]);
+}
+
+/**
+ * The hand-typed expense rows, checked: empty rows are left out, a row that is
+ * only partly right stops the save with a message naming the row (1-based).
+ *
+ * @return list<array{date:string, label:string, label_en:string, amount:float}>
+ */
+function campaign_expenses_clean(array $rows): array
+{
+    $out = [];
+    foreach (array_values($rows) as $i => $r) {
+        $date   = trim((string) ($r['date'] ?? ''));
+        $label  = trim((string) ($r['label'] ?? ''));
+        $en     = trim((string) ($r['label_en'] ?? ''));
+        $amount = trim(str_replace([',', ' '], ['.', ''], (string) ($r['amount'] ?? '')));
+        if ($date === '' && $label === '' && $en === '' && $amount === '') continue;
+        $n = $i + 1;
+        if (!campaign_valid_date($date)) throw new InvalidArgumentException("Разход, ред $n: въведи вярна дата.");
+        if ($label === '') throw new InvalidArgumentException("Разход, ред $n: напиши за какво е разходът.");
+        $v = is_numeric($amount) ? (float) $amount : 0.0;
+        if (!is_finite($v) || $v <= 0 || $v > CAMPAIGN_MAX_EXPENSE) throw new InvalidArgumentException("Разход, ред $n: сумата трябва да е над 0 € и под 1 милион €.");
+        $out[] = ['date' => $date, 'label' => mb_substr($label, 0, 255), 'label_en' => mb_substr($en, 0, 255), 'amount' => round($v, 2)];
+    }
+    return $out;
+}
+
 /**
  * Replace a campaign's hand-typed expense rows. Rows without a date, label or a
  * positive amount are skipped (empty rows left in the form).
@@ -217,12 +271,8 @@ function campaign_expenses_replace(int $campaignId, array $rows): void
     try {
         $pdo->prepare('DELETE FROM campaign_expenses WHERE campaign_id = ?')->execute([$campaignId]);
         $ins = $pdo->prepare('INSERT INTO campaign_expenses (campaign_id, expense_date, label, label_en, amount) VALUES (?,?,?,?,?)');
-        foreach ($rows as $r) {
-            $date   = trim((string) ($r['date'] ?? ''));
-            $label  = trim((string) ($r['label'] ?? ''));
-            $amount = (float) ($r['amount'] ?? 0);
-            if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $date) || $label === '' || $amount <= 0) continue;
-            $ins->execute([$campaignId, $date, $label, trim((string) ($r['label_en'] ?? '')), round($amount, 2)]);
+        foreach (campaign_expenses_clean($rows) as $r) {
+            $ins->execute([$campaignId, $r['date'], $r['label'], $r['label_en'], $r['amount']]);
         }
         $pdo->commit();
     } catch (Throwable $e) {
@@ -273,7 +323,10 @@ function campaign_progress_html(array $c, float $raised, string $lang, bool $com
     $pct  = campaign_progress_pct($raised, $goal);
     $label = t_or('campaigns.raised', '{raised} от {goal} събрани', '{raised} raised of {goal}', $lang, ['raised' => format_eur($raised), 'goal' => format_eur($goal)]);
     $h = $compact ? '.5rem' : '.85rem';
-    return '<div role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' . $pct . '" aria-label="' . h($label) . '"'
+    // In a card (a link) the amount below says it all: the bar is decoration there.
+    $a11y = $compact ? 'aria-hidden="true"'
+        : 'role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' . $pct . '" aria-label="' . h($label) . '"';
+    return '<div ' . $a11y
         . ' style="height:' . $h . ';background:#e6ebe9;border-radius:999px;overflow:hidden;">'
         . '<div style="height:100%;width:' . $pct . '%;background:var(--teal,#1f7a6d);border-radius:999px;"></div></div>'
         . '<p style="margin:.45rem 0 0;font-size:' . ($compact ? '.85rem' : '1rem') . ';"><strong>' . h(format_eur($raised)) . '</strong> '

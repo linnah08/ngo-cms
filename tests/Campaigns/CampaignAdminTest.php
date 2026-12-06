@@ -148,4 +148,16 @@ final class CampaignAdminTest extends TestCase
         $this->assertContains('campaigns.php', modules_registry()['campaign']['admin_pages']);
         $this->assertStringContainsString("'/admin/campaigns.php'", (string) file_get_contents($_SERVER['DOCUMENT_ROOT'] . '/admin/includes/admin-nav.php'));
     }
+
+    public function testBadExpenseRowStopsTheWholeSaveWithAMessage(): void
+    {
+        $slug = 'test-adm-new-' . bin2hex(random_bytes(3));
+        $r = run_admin_page('admin/campaigns.php', [
+            'action' => 'save', 'id' => '', 'slug' => $slug, 'title' => 'С грешен ред', 'goal_eur' => '100', 'status' => 'draft',
+            'exp_date' => ['2026-02-31'], 'exp_label' => ['Наем'], 'exp_label_en' => [''], 'exp_amount' => ['10'],
+        ]);
+        $this->assertSame(200, $r['status']);
+        $this->assertStringContainsString('Разход, ред 1', $r['body']);
+        $this->assertNull(campaign_by_slug($slug), 'nothing is half-saved');
+    }
 }
