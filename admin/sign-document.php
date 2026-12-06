@@ -127,24 +127,33 @@ $_body_vars = $_is_pledge
         'lang'             => $_cert_lang,
     ];
 
-$email_ok = send_order_mail(
-    (int)$order_id,
-    $order['customer_email'],
-    render_email_subject($_tpl_key, $_cert_lang, $_subj_vars),
-    render_email($_tpl_key, $_body_vars),
-    ['template_key' => $_tpl_key, 'attachments' => [['path' => $filepath, 'name' => 'certificate-' . $order['order_number'] . '.pdf']]]
-);
+// A bank-transfer donation an admin typed in on a campaign gets no email from
+// the site, and a donor with no address can't get one: signed, not sent.
+require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/campaign_bank_donations.php';
+$no_email = order_is_manual_donation($order) || trim((string) $order['customer_email']) === '';
 
-if ($email_ok) {
-    $pdo->prepare('UPDATE documents SET emailed_at = NOW() WHERE id = ?')->execute([$doc_id]);
-    _om_log('INFO', 'sign-document: cert emailed to ' . $order['customer_email'] . ' (doc ' . $doc_id . ')');
-} else {
-    _om_log('ERROR', 'sign-document: cert email failed for doc ' . $doc_id . ' / order ' . $order_id);
+$email_ok = false;
+if (!$no_email) {
+    $email_ok = send_order_mail(
+        (int)$order_id,
+        $order['customer_email'],
+        render_email_subject($_tpl_key, $_cert_lang, $_subj_vars),
+        render_email($_tpl_key, $_body_vars),
+        ['template_key' => $_tpl_key, 'attachments' => [['path' => $filepath, 'name' => 'certificate-' . $order['order_number'] . '.pdf']]]
+    );
+    if ($email_ok) {
+        $pdo->prepare('UPDATE documents SET emailed_at = NOW() WHERE id = ?')->execute([$doc_id]);
+        _om_log('INFO', 'sign-document: cert emailed to ' . $order['customer_email'] . ' (doc ' . $doc_id . ')');
+    } else {
+        _om_log('ERROR', 'sign-document: cert email failed for doc ' . $doc_id . ' / order ' . $order_id);
+    }
 }
 
-$sign_msg = $email_ok
-    ? 'Сертификатът е подписан и изпратен по имейл.'
-    : 'Сертификатът е подписан, но имейлът не беше изпратен.';
+$sign_msg = $no_email
+    ? 'Сертификатът е подписан. Не е изпратен по имейл — изтеглете го от страницата на дарението, ако искате да го предадете на дарителя.'
+    : ($email_ok
+        ? 'Сертификатът е подписан и изпратен по имейл.'
+        : 'Сертификатът е подписан, но имейлът не беше изпратен.');
 
 // For pledge-type orders, redirect to the pledge detail page instead
 if (($order['type'] ?? '') === 'pledge') {

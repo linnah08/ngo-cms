@@ -1,0 +1,235 @@
+<?php
+/**
+ * Donations that reached a campaign by bank transfer, typed in by an admin
+ * (Admin → Кампании → a campaign → „Дарения по банков път“).
+ *
+ * Each one is an ordinary paid donation order (type 'donation', payment_method
+ * 'bank_transfer', campaign_id set), so it counts in campaign_raised(), the
+ * order list and the donation-certificate flow with no special cases. What
+ * marks it as typed in by hand is invoice_data.manual_entry = true: the donor
+ * gets no email from the site for it (not even with a signed certificate), and
+ * an admin may delete it again while it has no certificate.
+ */
+
+require_once __DIR__ . '/campaigns.php';
+require_once __DIR__ . '/organisation.php';   // ЕИК checks
+
+const BANK_DONATION_MAX_EUR  = 1000000;
+const BANK_DONATION_NOTE_MAX = 500;
+
+/** Whether this order is a donation an admin typed in by hand. */
+function order_is_manual_donation(array $order): bool
+{
+    if (($order['type'] ?? '') !== 'donation') return false;
+    $inv = json_decode((string) ($order['invoice_data'] ?? ''), true);
+    return is_array($inv) && !empty($inv['manual_entry']);
+}
+
+/**
+ * Read and check the form. Returns ['data' => [...], 'errors' => [field => message]].
+ * Messages are plain Bulgarian, one per field, for the persistent error box.
+ */
+function campaign_bank_donation_parse(array $post, ?string $today = null): array
+{
+    $today  = $today ?? date('Y-m-d');
+    $name   = trim((string) ($post['bd_name'] ?? ''));
+    $amount = str_replace([' ', ','], ['', '.'], trim((string) ($post['bd_amount'] ?? '')));
+    $date   = trim((string) ($post['bd_date'] ?? ''));
+    $email  = trim((string) ($post['bd_email'] ?? ''));
+    $note   = trim((string) ($post['bd_note'] ?? ''));
+    $type   = ($post['bd_donor_type'] ?? '') === 'company' ? 'company' : 'individual';
+    $eik    = trim((string) ($post['bd_eik'] ?? ''));
+    $mol    = trim((string) ($post['bd_mol'] ?? ''));
+    $errors = [];
+
+    if ($name === '') {
+        $errors['bd_name'] = $type === 'company' ? 'Напишете името на фирмата.' : 'Напишете името на дарителя.';
+    } elseif (mb_strlen($name) > 150) {
+        $errors['bd_name'] = 'Името е твърде дълго (най-много 150 знака).';
+    }
+
+    if ($amount === '' || !preg_match('/^\d+(\.\d{1,2})?$/', $amount)) {
+        $errors['bd_amount'] = 'Напишете сумата в евро, например 50 или 25,50.';
+    } elseif ((float) $amount <= 0) {
+        $errors['bd_amount'] = 'Сумата трябва да е по-голяма от нула.';
+    } elseif ((float) $amount > BANK_DONATION_MAX_EUR) {
+        $errors['bd_amount'] = 'Сумата изглежда твърде голяма — проверете я.';
+    }
+
+    if (!campaign_valid_date($date)) {
+        $errors['bd_date'] = 'Изберете датата на превода.';
+    } elseif ($date > $today) {
+        $errors['bd_date'] = 'Датата на превода не може да е в бъдещето.';
+    }
+
+    if ($email !== '' && (mb_strlen($email) > 150 || filter_var($email, FILTER_VALIDATE_EMAIL) === false)) {
+        $errors['bd_email'] = 'Имейлът не изглежда правилен. Можете и да го оставите празен.';
+    }
+
+    if ($type === 'company') {
+        if ($eik === '') {
+            $errors['bd_eik'] = 'Напишете ЕИК / БУЛСТАТ на фирмата — той се отпечатва на сертификата.';
+        } elseif (($why = org_eik_error($eik)) !== null) {
+            $errors['bd_eik'] = $why;
+        } else {
+            $eik = org_eik_normalize($eik);
+        }
+        if (mb_strlen($mol) > 150) $errors['bd_mol'] = 'Името на МОЛ е твърде дълго (най-много 150 знака).';
+    } else {
+        $eik = $mol = '';
+    }
+
+    if (mb_strlen($note) > BANK_DONATION_NOTE_MAX) {
+        $errors['bd_note'] = 'Бележката е твърде дълга (най-много ' . BANK_DONATION_NOTE_MAX . ' знака).';
+    }
+
+    return [
+        'data' => [
+            'name'   => $name,
+            'amount' => $amount,
+            'date'   => $date,
+            'email'  => $email,
+            'note'   => $note,
+            'type'   => $type,
+            'eik'    => $eik,
+            'mol'    => $mol,
+            'cert'   => !empty($post['bd_cert']),
+        ],
+        'errors' => $errors,
+    ];
+}
+
+/**
+ * Save one checked donation (from campaign_bank_donation_parse()) as a paid
+ * donation order of the campaign. With no certificate wanted, the order is
+ * marked „Сертификатът не е нужен“ so it stays off the dashboard's
+ * „Дарения без сертификат“ list. Returns the new order id.
+ */
+function campaign_bank_donation_add(PDO $pdo, int $campaignId, array $d): int
+{
+    if (!campaign_by_id($campaignId)) {
+        throw new InvalidArgumentException('Кампанията не е намерена.');
+    }
+    $amount = round((float) $d['amount'], 2);
+    $when   = $d['date'] . ' 12:00:00';   // the transfer's day; the time is not known
+
+    $pdo->prepare("
+        INSERT INTO orders
+          (order_number, type, status, lang, customer_name, customer_email, items,
+           subtotal_eur, shipping_eur, total_eur, payment_method, payment_status,
+           paid_at, invoice_data, consents, campaign_id, created_at,
+           donation_cert_not_needed_at)
+        VALUES (?, 'donation', 'confirmed', 'bg', ?, ?, ?, ?, 0, ?, 'bank_transfer', 'paid', ?, ?, ?, ?, ?, ?)
+    ")->execute([
+        generate_order_number(),
+        $d['name'],
+        $d['email'],
+        json_encode([['type' => 'donation', 'amount_eur' => $amount]], JSON_UNESCAPED_UNICODE),
+        $amount,
+        $amount,
+        $when,
+        json_encode(campaign_bank_donation_invoice_data($d), JSON_UNESCAPED_UNICODE),
+        json_encode([], JSON_UNESCAPED_UNICODE),
+        $campaignId,
+        $when,
+        $d['cert'] ? null : date('Y-m-d H:i:s'),
+    ]);
+    return (int) $pdo->lastInsertId();
+}
+
+/** Donor details as the certificate reads them (DonationCertGenerator), plus the hand-entry marker. */
+function campaign_bank_donation_invoice_data(array $d): array
+{
+    $inv = ['donor_type' => ($d['type'] ?? '') === 'company' ? 'company' : 'individual', 'lang' => 'bg'];
+    if ($inv['donor_type'] === 'company') {
+        $inv['company_name'] = $d['name'];
+        $inv['eik']          = $d['eik'];
+        if (($d['mol'] ?? '') !== '') $inv['mol'] = $d['mol'];
+    }
+    return $inv + ['manual_entry' => true, 'note' => (string) ($d['note'] ?? '')];
+}
+
+/**
+ * Issue the donation certificate for a hand-entered donation and tell the
+ * signer, the same way „Генерирай сертификат“ on the order page does.
+ * Returns null on success, or a plain-language reason it was not made.
+ */
+function campaign_bank_donation_issue_cert(PDO $pdo, int $orderId): ?string
+{
+    require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/documents/issue_document.php';
+    require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/signer.php';
+    require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/mailer.php';
+
+    $st = $pdo->prepare('SELECT * FROM orders WHERE id = ?');
+    $st->execute([$orderId]);
+    $order = $st->fetch(PDO::FETCH_ASSOC);
+    if (!$order) return 'Дарението не е намерено.';
+    $items = json_decode((string) $order['items'], true) ?: [];
+
+    try {
+        $issued = document_issue($pdo, $order, $items, 'donation_cert');
+    } catch (Throwable $e) {
+        error_log('campaign_bank_donation_issue_cert: ' . $e->getMessage());
+        return $e instanceof DocumentIssueError ? $e->getMessage() : 'Сертификатът не можа да бъде създаден.';
+    }
+
+    if (($signer = signing_admin_email()) !== null) {
+        send_mail(
+            $signer,
+            admin_mail_subject('Сертификат за дарение #' . $issued['formatted_number'] . ' — нужен подпис'),
+            render_email('cert-needs-signature', [
+                'order'    => $order,
+                'document' => ['formatted_number' => $issued['formatted_number']],
+                'order_id' => $orderId,
+            ])
+        );
+    }
+    return null;
+}
+
+/** The hand-entered donations of a campaign, newest transfer first, with their certificate state. */
+function campaign_bank_donations(PDO $pdo, int $campaignId): array
+{
+    $st = $pdo->prepare("
+        SELECT o.id, o.order_number, o.customer_name, o.customer_email, o.total_eur,
+               o.created_at, o.invoice_data, o.donation_cert_not_needed_at,
+               d.formatted_number AS cert_number
+          FROM orders o
+          LEFT JOIN documents d ON d.order_id = o.id AND d.type = 'donation_cert'
+         WHERE o.campaign_id = ? AND o.type = 'donation' AND o.payment_method = 'bank_transfer'
+         ORDER BY o.created_at DESC, o.id DESC
+    ");
+    $st->execute([$campaignId]);
+    $rows = [];
+    foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+        if (!order_is_manual_donation($r + ['type' => 'donation'])) continue;
+        $inv = json_decode((string) $r['invoice_data'], true) ?: [];
+        $r['note'] = (string) ($inv['note'] ?? '');
+        unset($r['invoice_data']);
+        $rows[] = $r;
+    }
+    return $rows;
+}
+
+/**
+ * Delete a hand-entered donation typed in by mistake. Only one of this
+ * campaign, only one an admin typed in, and only while it has no certificate
+ * (a certificate number, once given, must stay accounted for). Returns null
+ * when deleted, or why not.
+ */
+function campaign_bank_donation_delete(PDO $pdo, int $campaignId, int $orderId): ?string
+{
+    $st = $pdo->prepare('SELECT * FROM orders WHERE id = ? AND campaign_id = ?');
+    $st->execute([$orderId, $campaignId]);
+    $order = $st->fetch(PDO::FETCH_ASSOC);
+    if (!$order || !order_is_manual_donation($order)) {
+        return 'Това дарение не може да се изтрие оттук.';
+    }
+    $doc = $pdo->prepare("SELECT COUNT(*) FROM documents WHERE order_id = ?");
+    $doc->execute([$orderId]);
+    if ((int) $doc->fetchColumn() > 0) {
+        return 'Дарението има издаден сертификат, затова не може да се изтрие. Ако сертификатът още не е подписан, изтрийте го първо от страницата на дарението.';
+    }
+    $pdo->prepare('DELETE FROM orders WHERE id = ?')->execute([$orderId]);
+    return null;
+}

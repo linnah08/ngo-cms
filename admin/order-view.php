@@ -417,6 +417,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $existing_cert = $docs_by_type['donation_cert'] ?? null;
             if (!$existing_cert) {
                 $errors[] = 'Сертификатът не е генериран. Генерирайте го първо.';
+            } elseif (trim((string) $order['customer_email']) === '') {
+                $errors[] = 'Няма имейл на дарителя, затова сертификатът не може да се изпрати. Изтеглете го и го предайте сами.';
             } else {
                 $cert_file = $_SERVER['DOCUMENT_ROOT'] . '/' . $existing_cert['file_path'];
                 // nosemgrep: tainted-filename — paths from DB rows written by the server; existence check only
@@ -1139,6 +1141,12 @@ require $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/admin-header.php';
     <!-- Payment status for donations -->
     <div class="admin-card" style="padding:1.5rem;border:1px solid var(--border);border-radius:var(--radius-lg);">
       <h3 style="margin-top:0;font-size:1rem;">Плащане</h3>
+      <?php require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/campaign_bank_donations.php';
+      if (order_is_manual_donation($order)): $_bd_note = (string) (json_decode((string) $order['invoice_data'], true)['note'] ?? ''); ?>
+      <p style="margin:0 0 .75rem;font-size:.88rem;padding:.6rem .75rem;background:#f1f5f9;border-radius:6px;">
+        🏦 Банков превод, въведен ръчно в кампанията. Дарителят не получава имейли от сайта за него.
+        <?php if ($_bd_note !== ''): ?><br><strong>Бележка:</strong> <?= h($_bd_note) ?><?php endif; ?></p>
+      <?php endif; ?>
       <form method="POST">
         <?= csrf_field() ?>
         <input type="hidden" name="action" value="update_payment">

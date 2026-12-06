@@ -17,10 +17,14 @@ require_once $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/auth.php';
 admin_require_admin();
 module_admin_guard('campaign');
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/campaigns.php';
+require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/campaign_bank_donations.php';
 
 $page_head_extra = tinymce_script_tag();
 $form_errors = [];
 $form        = null;   // the campaign being edited (row or posted values)
+$bd_errors   = [];     // the bank-transfer donation form: field => message
+$bd_values   = ['name' => '', 'amount' => '', 'date' => date('Y-m-d'), 'email' => '', 'note' => '',
+                'type' => 'individual', 'eik' => '', 'mol' => '', 'cert' => false];
 
 // ── POST ─────────────────────────────────────────────────────────────────────
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -49,6 +53,42 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
         }
         header('Location: ' . $back);
+        exit;
+    }
+
+    // A donation that came by bank transfer, typed in from the bank statement.
+    if ($action === 'bank_donation_add') {
+        $cid = (int) ($_POST['campaign_id'] ?? 0);
+        if (!campaign_by_id($cid)) { header('Location: /admin/campaigns.php'); exit; }
+        $parsed = campaign_bank_donation_parse($_POST);
+        if ($parsed['errors']) {
+            $bd_errors = $parsed['errors'];
+            $bd_values = $parsed['data'];
+            $_GET['edit'] = $cid;   // show the campaign again, with the typed values and what to fix
+        } else {
+            $pdo     = get_pdo();
+            $orderId = campaign_bank_donation_add($pdo, $cid, $parsed['data']);
+            $msg     = 'Дарението от ' . $parsed['data']['name'] . ' (' . format_eur((float) $parsed['data']['amount']) . ') е добавено към кампанията.';
+            if ($parsed['data']['cert']) {
+                $why = campaign_bank_donation_issue_cert($pdo, $orderId);
+                if ($why === null) {
+                    $msg .= ' Сертификатът е създаден и чака подпис. Дарителят няма да получи имейл.';
+                } else {
+                    flash_set('error', 'Дарението е добавено, но сертификатът не беше създаден: ' . $why
+                        . ' Създайте го с бутона на страницата на дарението.');
+                }
+            }
+            flash_set('success', $msg);
+            header('Location: /admin/campaigns.php?edit=' . $cid . '#bank-donations');
+            exit;
+        }
+    }
+
+    if ($action === 'bank_donation_delete') {
+        $cid = (int) ($_POST['campaign_id'] ?? 0);
+        $why = campaign_bank_donation_delete(get_pdo(), $cid, (int) ($_POST['order_id'] ?? 0));
+        flash_set($why === null ? 'success' : 'error', $why ?? 'Дарението е изтрито.');
+        header('Location: /admin/campaigns.php' . ($cid > 0 ? '?edit=' . $cid . '#bank-donations' : ''));
         exit;
     }
 
@@ -105,6 +145,10 @@ $card = 'background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:1.2
 
 require_once $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/admin-header.php';
 ?>
+
+<?php foreach (flash_get() as $_f): $_ok = $_f['type'] === 'success'; ?>
+<div role="<?= $_ok ? 'status' : 'alert' ?>" style="padding:.85rem 1.1rem;border-radius:8px;margin:0 0 .75rem;font-size:.92rem;<?= $_ok ? 'background:#e6f4ea;border:1px solid #a8d5b0;color:#1b5e2a;' : 'background:#fdf0ef;border:2px solid #c0392b;color:#7a2318;' ?>"><?= $_ok ? '✓ ' : '⚠ ' ?><?= h($_f['message']) ?></div>
+<?php endforeach; ?>
 
 <?php if ($form !== null): // ══════════════════ THE FORM ══════════════════ ?>
 <p style="margin:0 0 1rem;"><a href="/admin/campaigns.php">← Всички кампании</a></p>
@@ -187,6 +231,124 @@ require_once $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/admin-header.php';
     <a href="<?= h(campaign_path($form, 'bg')) ?>" target="_blank" rel="noopener" style="margin-left:1rem;">Виж страницата ↗</a>
     <?php endif; ?></p>
 </form>
+
+<?php if ($form['id']):
+    $bd_rows  = campaign_bank_donations(get_pdo(), (int) $form['id']);
+    $bd_err   = fn(string $f) => isset($bd_errors[$f]) ? ' aria-invalid="true" aria-describedby="' . $f . '_err"' : '';
+    $bd_errp  = fn(string $f) => isset($bd_errors[$f]) ? '<p id="' . $f . '_err" style="margin:.3rem 0 0;font-size:.85rem;color:#a93226;font-weight:600;">⚠ ' . h($bd_errors[$f]) . '</p>' : '';
+    $bd_inp   = fn(string $f) => $inp . (isset($bd_errors[$f]) ? 'border:2px solid #c0392b;' : ''); ?>
+<section id="bank-donations" aria-labelledby="bankDonHead" style="<?= $card ?>">
+  <h2 id="bankDonHead" style="margin:0 0 .3rem;font-size:1.05rem;">Дарения по банков път</h2>
+  <p style="margin:0 0 1rem;font-size:.85rem;color:#64748b;">Добавете тук дарение, което е пристигнало с банков превод. То се брои в събраната сума на кампанията веднага. Дарителят не получава имейл от сайта.</p>
+
+  <?php if ($bd_errors): ?>
+  <div role="alert" tabindex="-1" id="bankDonErrors" style="margin:0 0 1rem;padding:.9rem 1.1rem;border:2px solid #c0392b;border-radius:8px;background:#fdf0ef;color:#a93226;">
+    <strong>Дарението не е добавено. Поправете:</strong>
+    <ul style="margin:.4rem 0 0;padding-left:1.25rem;"><?php foreach ($bd_errors as $f => $e): ?><li><a href="#<?= h($f) ?>" style="color:inherit;"><?= h($e) ?></a></li><?php endforeach; ?></ul>
+  </div>
+  <script>document.getElementById('bankDonErrors').focus();</script>
+  <?php endif; ?>
+
+  <form method="post" novalidate>
+    <?= csrf_field() ?>
+    <input type="hidden" name="action" value="bank_donation_add">
+    <input type="hidden" name="campaign_id" value="<?= (int) $form['id'] ?>">
+    <fieldset style="border:0;padding:0;margin:0 0 1rem;">
+      <legend style="<?= $lbl ?>">Дарителят е</legend>
+      <div style="display:flex;flex-wrap:wrap;gap:1.25rem;">
+        <?php foreach (['individual' => 'Човек', 'company' => 'Фирма или организация'] as $k => $l): ?>
+        <label style="display:flex;align-items:center;gap:.45rem;min-height:44px;cursor:pointer;text-transform:none;letter-spacing:normal;font-size:.95rem;">
+          <input type="radio" name="bd_donor_type" value="<?= $k ?>"<?= $bd_values['type'] === $k ? ' checked' : '' ?> style="width:1.15rem;height:1.15rem;"> <?= $l ?></label>
+        <?php endforeach; ?>
+      </div>
+    </fieldset>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:1rem;">
+      <div><label for="bd_name" style="<?= $lbl ?>"><span id="bd_name_lbl"><?= $bd_values['type'] === 'company' ? 'Име на фирмата' : 'Име на дарителя' ?></span> <span style="font-weight:400;color:#64748b;">— задължително</span></label>
+        <input id="bd_name" name="bd_name" maxlength="150" autocomplete="off" value="<?= h($bd_values['name']) ?>" style="<?= $bd_inp('bd_name') ?>"<?= $bd_err('bd_name') ?>><?= $bd_errp('bd_name') ?></div>
+      <div><label for="bd_amount" style="<?= $lbl ?>">Сума (€) <span style="font-weight:400;color:#64748b;">— задължително</span></label>
+        <input id="bd_amount" name="bd_amount" inputmode="decimal" value="<?= h($bd_values['amount']) ?>" style="<?= $bd_inp('bd_amount') ?>"<?= $bd_err('bd_amount') ?>><?= $bd_errp('bd_amount') ?></div>
+      <div><label for="bd_date" style="<?= $lbl ?>">Дата на превода</label>
+        <input id="bd_date" type="date" name="bd_date" max="<?= date('Y-m-d') ?>" value="<?= h($bd_values['date']) ?>" style="<?= $bd_inp('bd_date') ?>"<?= $bd_err('bd_date') ?>><?= $bd_errp('bd_date') ?></div>
+      <div><label for="bd_email" style="<?= $lbl ?>">Имейл <span style="font-weight:400;color:#64748b;">— по желание</span></label>
+        <input id="bd_email" type="email" name="bd_email" maxlength="150" autocomplete="off" value="<?= h($bd_values['email']) ?>" style="<?= $bd_inp('bd_email') ?>"<?= $bd_err('bd_email') ?>><?= $bd_errp('bd_email') ?></div>
+    </div>
+    <div id="bd_company" style="display:<?= $bd_values['type'] === 'company' ? 'grid' : 'none' ?>;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:1rem;margin-top:1rem;">
+      <div><label for="bd_eik" style="<?= $lbl ?>">ЕИК / БУЛСТАТ <span style="font-weight:400;color:#64748b;">— задължително за фирма</span></label>
+        <input id="bd_eik" name="bd_eik" inputmode="numeric" maxlength="20" value="<?= h($bd_values['eik']) ?>" style="<?= $bd_inp('bd_eik') ?>"<?= $bd_err('bd_eik') ?>><?= $bd_errp('bd_eik') ?></div>
+      <div><label for="bd_mol" style="<?= $lbl ?>">МОЛ <span style="font-weight:400;color:#64748b;">— по желание</span></label>
+        <input id="bd_mol" name="bd_mol" maxlength="150" value="<?= h($bd_values['mol']) ?>" style="<?= $bd_inp('bd_mol') ?>"<?= $bd_err('bd_mol') ?>><?= $bd_errp('bd_mol') ?></div>
+    </div>
+    <div style="margin-top:1rem;"><label for="bd_note" style="<?= $lbl ?>">Бележка <span style="font-weight:400;color:#64748b;">— по желание, напр. основание на превода</span></label>
+      <input id="bd_note" name="bd_note" maxlength="<?= BANK_DONATION_NOTE_MAX ?>" value="<?= h($bd_values['note']) ?>" style="<?= $bd_inp('bd_note') ?>"<?= $bd_err('bd_note') ?>><?= $bd_errp('bd_note') ?></div>
+    <div style="margin-top:1rem;display:flex;align-items:flex-start;gap:.6rem;">
+      <input id="bd_cert" type="checkbox" name="bd_cert" value="1"<?= $bd_values['cert'] ? ' checked' : '' ?> style="width:1.25rem;height:1.25rem;margin:.1rem 0 0;flex:none;" aria-describedby="bd_cert_help">
+      <div><label for="bd_cert" style="font-weight:600;text-transform:none;letter-spacing:normal;font-size:.95rem;">Издай сертификат за дарение</label>
+        <p id="bd_cert_help" style="margin:.2rem 0 0;font-size:.85rem;color:#64748b;">Само ако дарителят го иска. Сертификатът получава следващия номер и отива за подпис. Може да го създадете и по-късно от страницата на дарението.</p></div>
+    </div>
+    <p style="margin:1rem 0 0;"><button type="submit" class="btn btn--primary">Добави дарението</button></p>
+  </form>
+
+  <script>
+  // Company fields only when the donor is a company; the name label follows.
+  document.querySelectorAll('input[name="bd_donor_type"]').forEach(function (r) {
+    r.addEventListener('change', function () {
+      var co = r.value === 'company' && r.checked;
+      if (!r.checked) return;
+      document.getElementById('bd_company').style.display = co ? 'grid' : 'none';
+      document.getElementById('bd_name_lbl').textContent = co ? 'Име на фирмата' : 'Име на дарителя';
+    });
+  });
+  </script>
+
+  <?php if ($bd_rows): ?>
+  <div style="overflow-x:auto;margin-top:1.5rem;">
+  <table style="width:100%;border-collapse:collapse;font-size:.92rem;">
+    <caption style="text-align:left;font-weight:600;padding:0 0 .5rem;">Въведени дарения (<?= count($bd_rows) ?>)</caption>
+    <thead><tr style="text-align:left;border-bottom:2px solid #e2e8f0;">
+      <th scope="col" style="padding:.5rem;">Дата</th>
+      <th scope="col" style="padding:.5rem;">Дарител</th>
+      <th scope="col" style="padding:.5rem;">Сума</th>
+      <th scope="col" style="padding:.5rem;">Сертификат</th>
+      <th scope="col" style="padding:.5rem;"><span class="sr-only">Действия</span></th>
+    </tr></thead>
+    <tbody>
+    <?php foreach ($bd_rows as $r): ?>
+      <tr style="border-bottom:1px solid #f1f5f9;">
+        <td style="padding:.5rem;white-space:nowrap;"><?= h(date('d.m.Y', strtotime($r['created_at']))) ?></td>
+        <td style="padding:.5rem;"><a href="/admin/order-view.php?id=<?= (int) $r['id'] ?>"><?= h($r['customer_name']) ?></a>
+          <?php if ($r['note'] !== ''): ?><div style="font-size:.8rem;color:#64748b;"><?= h($r['note']) ?></div><?php endif; ?></td>
+        <td style="padding:.5rem;white-space:nowrap;"><?= h(format_eur((float) $r['total_eur'])) ?></td>
+        <td style="padding:.5rem;"><?= $r['cert_number'] ? '✓ № ' . h($r['cert_number']) : ($r['donation_cert_not_needed_at'] ? 'Не е нужен' : 'Още няма') ?></td>
+        <td style="padding:.5rem;white-space:nowrap;">
+          <?php if (!$r['cert_number']): ?>
+          <button type="button" class="btn-link" style="color:#b91c1c;" data-bd-delete="<?= (int) $r['id'] ?>"
+                  data-label="<?= h($r['customer_name'] . ', ' . format_eur((float) $r['total_eur'])) ?>">Изтрий</button>
+          <?php endif; ?>
+        </td>
+      </tr>
+    <?php endforeach; ?>
+    </tbody>
+  </table>
+  </div>
+  <form id="form-bd-delete" method="post" style="display:none;">
+    <?= csrf_field() ?><input type="hidden" name="action" value="bank_donation_delete">
+    <input type="hidden" name="campaign_id" value="<?= (int) $form['id'] ?>"><input type="hidden" name="order_id" value="">
+  </form>
+  <script>
+  document.querySelectorAll('[data-bd-delete]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      _adminConfirm('Да изтрия ли дарението „' + btn.dataset.label + '“? Сумата ще се извади от събраното по кампанията.', 'Изтрий').then(function (ok) {
+        if (!ok) return;
+        var f = document.getElementById('form-bd-delete');
+        f.order_id.value = btn.dataset.bdDelete;
+        f.submit();
+      });
+    });
+  });
+  </script>
+  <?php endif; ?>
+</section>
+<?php endif; ?>
 
 <script>
 tinymce.init(Object.assign({}, window._tinyBase, { selector: '#text, #text_en', min_height: 220 }));
