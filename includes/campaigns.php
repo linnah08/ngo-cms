@@ -280,6 +280,51 @@ function campaign_save(array $d, ?int $id = null): int
     return $id;
 }
 
+/**
+ * Save a campaign's title and text typed on its public page in Edit mode
+ * (admin/inline-save.php, section "campaign:<id>"). $fields is what the editor
+ * sends: ['title' => ['bg' => html, 'en' => html], 'text' => [...]]. A field or
+ * language it did not send keeps what it had; everything else on the campaign
+ * (address, goal, dates, state, photo, expenses) is only changed in Админ → Кампании.
+ *
+ * The title is plain text. The text is stored as the admin form stores it — the
+ * same TinyMCE, open to the same people (admins only) — so a save from the page
+ * never strips a font size, anchor or table the admin form put there.
+ *
+ * @return array{ok: bool, error?: string}
+ */
+function campaign_inline_save(int $id, array $fields): array
+{
+    $c = $id > 0 ? campaign_by_id($id) : null;
+    if ($c === null) {
+        return ['ok' => false, 'error' => 'кампанията не е намерена — може да е изтрита. Презаредете страницата.'];
+    }
+    require_once __DIR__ . '/ui_wording.php';   // ui_wording_clean(): the page's innerHTML as one line of plain text
+    $plain = static fn (mixed $v): string => ui_wording_clean(is_string($v) ? $v : '');
+    $rich  = static fn (mixed $v): string => trim(is_string($v) ? $v : '');
+
+    $cols = ['title' => ['title', 'title_en', $plain], 'text' => ['text', 'text_en', $rich]];
+    $set  = [];
+    foreach ($fields as $field => $values) {
+        if (!isset($cols[$field]) || !is_array($values)) continue;
+        [$bgCol, $enCol, $clean] = $cols[$field];
+        if (array_key_exists('bg', $values)) $set[$bgCol] = $clean($values['bg']);
+        if (array_key_exists('en', $values)) $set[$enCol] = $clean($values['en']);
+    }
+    if (!$set) return ['ok' => false, 'error' => 'този текст не може да се променя оттук.'];
+    if (array_key_exists('title', $set) && $set['title'] === '') {
+        return ['ok' => false, 'error' => 'заглавието на кампанията (БГ) не може да е празно.'];
+    }
+    if (mb_strlen($set['title'] ?? '') > 200 || mb_strlen($set['title_en'] ?? '') > 200) {
+        return ['ok' => false, 'error' => 'заглавието е твърде дълго (най-много 200 знака).'];
+    }
+
+    // Column names come from $cols above, never from the request.
+    $sql = 'UPDATE campaigns SET ' . implode(', ', array_map(fn ($k) => "`$k` = ?", array_keys($set))) . ' WHERE id = ?';
+    get_pdo()->prepare($sql)->execute([...array_values($set), $id]);
+    return ['ok' => true];
+}
+
 function campaign_valid_date(string $d): bool
 {
     return (bool) preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $d, $m) && checkdate((int) $m[2], (int) $m[3], (int) $m[1]);

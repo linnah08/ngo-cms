@@ -46,34 +46,47 @@ if ($_cp_slug !== '') {
     $og_image       = $campaign['image'] !== '' ? $campaign['image'] : null;
     $seo_alternates = ['bg' => campaign_path($campaign, 'bg'), 'en' => campaign_path($campaign, 'en')];
     require $_SERVER['DOCUMENT_ROOT'] . '/templates/header.php';
+
+    // Edit mode: the title and text are typed here (inline-save.php "campaign:<id>"); the
+    // photo, goal and progress, dates and expenses point to Админ → Кампании.
+    $_cp_admin = ['Кампании', '/admin/campaigns.php?edit=' . (int) $campaign['id']];
+    $_cp_cms   = static function (string $field, string $type) use ($campaign): string {
+        $out = ' data-cms-section="campaign:' . (int) $campaign['id'] . '" data-cms-field="' . $field . '" data-cms-type="' . $type . '"';
+        // Both languages ride along only for an admin, so switching BG/EN in the bar shows the other one.
+        if ($GLOBALS['_show_admin_bar'] ?? false) {
+            $out .= ' data-cms-bg="' . h((string) $campaign[$field]) . '" data-cms-en="' . h((string) $campaign[$field . '_en']) . '"';
+        }
+        return $out;
+    };
 ?>
 
-<article<?= cms_admin(['Кампании', '/admin/campaigns.php?edit=' . (int) $campaign['id']]) ?>>
+<article>
   <section class="section">
     <div class="container container--narrow" style="max-width:760px;">
       <p style="margin:0 0 1.5rem;"><a href="<?= $_cp_list ?>" style="font-size:.85rem;color:var(--text-muted);"><?= te('campaigns.back', '← Всички кампании', '← All campaigns', $lang) ?></a></p>
 
       <?php if ($campaign['image'] !== ''): ?>
-      <img src="<?= h($campaign['image']) ?>" alt="" style="display:block;width:100%;height:auto;max-height:420px;object-fit:cover;border-radius:var(--radius-lg,12px);margin:0 0 1.5rem;">
+      <img src="<?= h($campaign['image']) ?>" alt=""<?= cms_admin($_cp_admin) ?> style="display:block;width:100%;height:auto;max-height:420px;object-fit:cover;border-radius:var(--radius-lg,12px);margin:0 0 1.5rem;">
       <?php endif; ?>
 
-      <h1 style="margin:0 0 .5rem;"><?= h($_cp_title) ?></h1>
+      <h1 style="margin:0 0 .5rem;"<?= $_cp_cms('title', 'text') ?>><?= h($_cp_title) ?></h1>
       <?php if (!$_cp_open): ?>
       <p style="margin:0 0 1rem;"><span style="display:inline-block;padding:.15rem .6rem;border-radius:999px;background:#e8ecef;color:#3d4a52;font-size:.85rem;font-weight:600;"><?= te('campaigns.completed', 'Завършена', 'Completed', $lang) ?></span></p>
       <?php elseif (!empty($campaign['end_date'])): ?>
       <p style="margin:0 0 1rem;color:var(--text-muted);font-size:.9rem;"><?= te('campaigns.until', 'До {date}', 'Until {date}', $lang, ['date' => date('d.m.Y', strtotime($campaign['end_date']))]) ?></p>
       <?php endif; ?>
 
-      <div style="margin:1.25rem 0 1.5rem;padding:1.25rem;border-radius:var(--radius-lg,12px);background:#f5f8f7;">
+      <div style="margin:1.25rem 0 1.5rem;padding:1.25rem;border-radius:var(--radius-lg,12px);background:#f5f8f7;"<?= cms_admin($_cp_admin) ?>>
         <?= campaign_progress_html($campaign, $_cp_raised, $lang) ?>
         <?php if ($_cp_open): ?>
         <p style="margin:1rem 0 0;"><a class="btn btn--primary" href="<?= h(campaign_donate_path($campaign, $lang)) ?>" style="display:inline-block;"><?= te('campaigns.donate', 'Дари', 'Donate', $lang) ?></a></p>
         <?php endif; ?>
       </div>
 
-      <div class="rich-text"><?= campaign_text_html($campaign, $lang) ?></div>
+      <?php // An empty text still needs somewhere to click in Edit mode. ?>
+      <div class="rich-text"<?= ($GLOBALS['_show_admin_bar'] ?? false) ? ' style="min-height:3em;"' : '' ?><?= $_cp_cms('text', 'richtext') ?>><?= campaign_text_html($campaign, $lang) ?></div>
 
-      <details style="margin:2rem 0 0;border:1px solid #dfe5e3;border-radius:var(--radius,8px);padding:.75rem 1rem;">
+      <details style="margin:2rem 0 0;border:1px solid #dfe5e3;border-radius:var(--radius,8px);padding:.75rem 1rem;"<?= cms_admin($_cp_admin) ?>>
         <summary style="cursor:pointer;font-weight:600;"><?= te('campaigns.expenses', 'Виж разходите', 'See the expenses', $lang) ?><?= $_cp_expenses ? ' (' . h(format_eur($_cp_spent)) . ')' : '' ?></summary>
         <?php if (!$_cp_expenses): ?>
         <p style="margin:.75rem 0 0;color:var(--text-muted);"><?= te('campaigns.expenses_none', 'Все още няма разходи.', 'No expenses yet.', $lang) ?></p>

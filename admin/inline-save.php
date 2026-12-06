@@ -224,6 +224,14 @@ if ($section === 'ui') {
     save_json_response(ui_wording_save($fields));
 }
 
+// One campaign's page (/kampanii/<slug>/, /en/campaigns/<slug>/): its title and text,
+// "campaign:<id>". Goal, dates, state, photo and expenses stay in Админ → Кампании.
+if (is_string($section) && preg_match('/^campaign:(\d{1,10})$/', $section, $_cm)) {
+    if (!feature_enabled('campaign')) save_json_response(['ok' => false, 'error' => 'unknown section']);
+    require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/campaigns.php';
+    save_json_response(campaign_inline_save((int) $_cm[1], $fields));
+}
+
 // Front-page sections (content/home.json): section is "home:<section id>".
 if (str_starts_with($section, 'home:')) {
     require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/home.php';

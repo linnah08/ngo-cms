@@ -1080,7 +1080,7 @@ window.OmCMS = (function () {
     if (isAdmin || item.dataset.cmsType === 'text' || item.dataset.cmsType === 'lines') e.stopPropagation();
     if (isAdmin) {
       e.preventDefault();
-      _showAdminHint(item);
+      _showAdminHint(item, e.detail > 0 ? { x: e.clientX, y: e.clientY } : null);
     }
   }, true);
   document.addEventListener('submit', function (e) {
@@ -1130,7 +1130,9 @@ window.OmCMS = (function () {
     if (returnFocus && from && from.focus) from.focus();
   }
 
-  function _showAdminHint(el) {
+  // at: where the click landed, so the note opens beside it — a whole campaign box or
+  // article can be taller than the screen. A key press (no point) uses the part in view.
+  function _showAdminHint(el, at) {
     _closeAdminHint(false);
     var label = el.dataset.cmsAdmin || 'Админ';
     var path = (el.dataset.cmsAdminUrl || '/admin/').replace(/^\/admin/, '');
@@ -1163,10 +1165,13 @@ window.OmCMS = (function () {
     document.body.appendChild(box);
 
     var r = el.getBoundingClientRect();
-    var top = r.bottom + 8;
-    if (top + box.offsetHeight > window.innerHeight - 8) top = Math.max(8, r.top - box.offsetHeight - 8);
+    var a0 = at
+      ? { top: at.y, bottom: at.y, left: at.x }
+      : { top: Math.max(r.top, 0), bottom: Math.min(r.bottom, window.innerHeight), left: r.left };
+    var top = a0.bottom + 8;
+    if (top + box.offsetHeight > window.innerHeight - 8) top = Math.max(8, a0.top - box.offsetHeight - 8);
     box.style.top = top + 'px';
-    box.style.left = Math.max(16, Math.min(r.left, window.innerWidth - box.offsetWidth - 16)) + 'px';
+    box.style.left = Math.max(16, Math.min(a0.left, window.innerWidth - box.offsetWidth - 16)) + 'px';
 
     var onKey = function (e) {
       if (e.key === 'Escape') { e.preventDefault(); _closeAdminHint(true); return; }
