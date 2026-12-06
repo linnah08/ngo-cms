@@ -359,3 +359,46 @@ function volunteer_reports_mark_reimbursed(PDO $pdo, array $report_ids, int $adm
     }
     return $changed;
 }
+
+/**
+ * Where an expense's money came from, as the dropdown on Admin → Разходи
+ * offers it: the fixed sources, then one option per campaign that is still
+ * open (plus the one the row already has, so it stays selected).
+ *
+ * @return array<string, string> value => label
+ */
+function volunteer_funding_options(?int $currentCampaignId = null): array
+{
+    $opts = VOLUNTEER_FUNDING_SOURCES;
+    if (feature_enabled('campaign')) {
+        require_once __DIR__ . '/campaigns.php';
+        foreach (campaigns_for_tagging($currentCampaignId) as $c) {
+            $opts['campaign:' . (int) $c['id']] = 'Кампания: ' . $c['title'];
+        }
+    }
+    return $opts;
+}
+
+/** The dropdown value for a stored row (funding_source + campaign_id). */
+function volunteer_funding_value(array $row): string
+{
+    if (($row['funding_source'] ?? '') === 'campaign' && !empty($row['campaign_id'])) {
+        return 'campaign:' . (int) $row['campaign_id'];
+    }
+    return (string) ($row['funding_source'] ?? '');
+}
+
+/**
+ * A posted dropdown value → the two columns, or null when it isn't a real
+ * choice (an unknown source, or a campaign that doesn't exist).
+ *
+ * @return array{source: ?string, campaign_id: ?int}|null
+ */
+function volunteer_funding_parse(string $value): ?array
+{
+    if ($value === '') return ['source' => null, 'campaign_id' => null];
+    if (isset(VOLUNTEER_FUNDING_SOURCES[$value])) return ['source' => $value, 'campaign_id' => null];
+    if (!preg_match('/^campaign:([1-9]\d{0,9})$/', $value, $m)) return null;
+    require_once __DIR__ . '/campaigns.php';
+    return campaign_by_id((int) $m[1]) ? ['source' => 'campaign', 'campaign_id' => (int) $m[1]] : null;
+}

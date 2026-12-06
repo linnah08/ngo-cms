@@ -156,12 +156,13 @@ function volunteer_expense_save_edit(PDO $pdo, int $id): void
     if (!$date_ok) $errors[] = 'датата';
     if ($amount === '' || !is_numeric($amount) || (float) $amount <= 0 || (float) $amount > 99999) $errors[] = 'сумата';
     if (!isset(VOLUNTEER_CATEGORIES[$cat])) $errors[] = 'вида разход';
-    if ($fund !== '' && !isset(VOLUNTEER_FUNDING_SOURCES[$fund])) $errors[] = 'източника';
+    $funding = volunteer_funding_parse($fund);
+    if ($funding === null) $errors[] = 'източника';
     if ($errors) {
         flash_set('error', 'Редът не е запазен — проверете ' . implode(', ', $errors) . '.');
     } else {
-        $pdo->prepare("UPDATE volunteer_expenses SET expense_date = ?, amount = ?, category = ?, description = ?, funding_source = ?, read_status = 'edited' WHERE id = ?")
-            ->execute([$date === '' ? null : $date, round((float) $amount, 2), $cat, $desc, $fund === '' ? null : $fund, $id]);
+        $pdo->prepare("UPDATE volunteer_expenses SET expense_date = ?, amount = ?, category = ?, description = ?, funding_source = ?, campaign_id = ?, read_status = 'edited' WHERE id = ?")
+            ->execute([$date === '' ? null : $date, round((float) $amount, 2), $cat, $desc, $funding['source'], $funding['campaign_id'], $id]);
         flash_set('success', 'Редът е запазен.');
     }
 }
@@ -299,7 +300,7 @@ $read_badge = [
         <td style="padding:.4rem;"><input form="<?= $fid ?>" name="description" maxlength="255" value="<?= h((string) $row['description']) ?>" aria-label="Описание" style="<?= $inp ?>width:100%;min-width:12rem;"></td>
         <td style="padding:.4rem;"><select form="<?= $fid ?>" name="funding_source" aria-label="Източник на парите" style="<?= $inp ?>">
           <option value="">—</option>
-          <?php foreach (VOLUNTEER_FUNDING_SOURCES as $k => $l): ?><option value="<?= h($k) ?>"<?= $row['funding_source'] === $k ? ' selected' : '' ?>><?= h($l) ?></option><?php endforeach; ?>
+          <?php $_fv = volunteer_funding_value($row); foreach (volunteer_funding_options(isset($row['campaign_id']) ? (int) $row['campaign_id'] : null) as $k => $l): ?><option value="<?= h($k) ?>"<?= $_fv === $k ? ' selected' : '' ?>><?= h($l) ?></option><?php endforeach; ?>
         </select></td>
         <td style="padding:.4rem;">
           <form id="<?= $fid ?>" method="post" style="margin:0;">
