@@ -239,3 +239,43 @@ function campaigns_for_tagging(?int $currentId = null): array
         fn($c) => campaign_is_open($c) || (int) $c['id'] === (int) $currentId
     ));
 }
+
+// ── Public display helpers ───────────────────────────────────────────────────
+
+function campaign_title(array $c, string $lang): string
+{
+    return $lang === 'en' && trim((string) $c['title_en']) !== '' ? (string) $c['title_en'] : (string) $c['title'];
+}
+
+/** Rich text written in the admin (TinyMCE); EN falls back to BG. */
+function campaign_text_html(array $c, string $lang): string
+{
+    return $lang === 'en' && trim(strip_tags((string) $c['text_en'])) !== '' ? (string) $c['text_en'] : (string) $c['text'];
+}
+
+function campaign_path(array $c, string $lang): string
+{
+    return ($lang === 'en' ? '/en/campaigns/' : '/kampanii/') . rawurlencode((string) $c['slug']) . '/';
+}
+
+function campaign_donate_path(array $c, string $lang): string
+{
+    return ($lang === 'en' ? '/en/donation/' : '/donation/') . '?campaign=' . rawurlencode((string) $c['slug']);
+}
+
+/**
+ * The progress bar with „X € от Y € събрани“ under it. Inline styles: used on
+ * the campaign pages and the homepage, where main.css may be stale-cached.
+ */
+function campaign_progress_html(array $c, float $raised, string $lang, bool $compact = false): string
+{
+    $goal = (float) $c['goal_eur'];
+    $pct  = campaign_progress_pct($raised, $goal);
+    $label = t_or('campaigns.raised', '{raised} от {goal} събрани', '{raised} raised of {goal}', $lang, ['raised' => format_eur($raised), 'goal' => format_eur($goal)]);
+    $h = $compact ? '.5rem' : '.85rem';
+    return '<div role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' . $pct . '" aria-label="' . h($label) . '"'
+        . ' style="height:' . $h . ';background:#e6ebe9;border-radius:999px;overflow:hidden;">'
+        . '<div style="height:100%;width:' . $pct . '%;background:var(--teal,#1f7a6d);border-radius:999px;"></div></div>'
+        . '<p style="margin:.45rem 0 0;font-size:' . ($compact ? '.85rem' : '1rem') . ';"><strong>' . h(format_eur($raised)) . '</strong> '
+        . h(t_or('campaigns.of_goal', 'от {goal}', 'of {goal}', $lang, ['goal' => format_eur($goal)])) . ' · ' . $pct . '%</p>';
+}

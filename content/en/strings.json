@@ -513,5 +513,18 @@
   "cart.notice.finish": "Finish",
   "cart.notice.dismiss": "Dismiss this message",
   "donation.campaign.ended": "This campaign has ended — your donation will support the general work of the organisation.",
-  "donation.campaign.for": "You are donating to:"
+  "donation.campaign.for": "You are donating to:",
+  "campaigns.back": "← All campaigns",
+  "campaigns.raised": "{raised} raised of {goal}",
+  "campaigns.of_goal": "of {goal}",
+  "campaigns.donate": "Donate",
+  "campaigns.completed": "Completed",
+  "campaigns.until": "Until {date}",
+  "campaigns.expenses": "See the expenses",
+  "campaigns.expenses_none": "No expenses yet.",
+  "campaigns.expenses_total": "Total",
+  "campaigns.title": "Campaigns",
+  "campaigns.description": "Our fundraising campaigns — how much has been raised and what the money was spent on.",
+  "campaigns.none": "There are no campaigns right now.",
+  "campaigns.completed_heading": "Completed campaigns"
 }

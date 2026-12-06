@@ -127,6 +127,15 @@ ErrorDocument 503 /errors/503.php
   RewriteCond %{REQUEST_FILENAME} !-d
   RewriteRule ^en/projects/([^/]+)/?$ /en/projects/index.php [L,QSA]
 
+  # Route campaign slugs to the campaigns pages (module "campaign")
+  RewriteCond %{REQUEST_FILENAME} !-f
+  RewriteCond %{REQUEST_FILENAME} !-d
+  RewriteRule ^kampanii/([^/]+)/?$ /kampanii/index.php [L,QSA]
+
+  RewriteCond %{REQUEST_FILENAME} !-f
+  RewriteCond %{REQUEST_FILENAME} !-d
+  RewriteRule ^en/campaigns/([^/]+)/?$ /en/campaigns/index.php [L,QSA]
+
   # Route event slugs to the events handler (module "events")
   RewriteCond %{REQUEST_FILENAME} !-f
   RewriteCond %{REQUEST_FILENAME} !-d

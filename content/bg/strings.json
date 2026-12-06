@@ -513,5 +513,18 @@
   "cart.notice.finish": "Довършете",
   "cart.notice.dismiss": "Скрий съобщението",
   "donation.campaign.ended": "Тази кампания вече е приключила — дарението ти ще отиде за общата дейност на организацията.",
-  "donation.campaign.for": "Даряваш за:"
+  "donation.campaign.for": "Даряваш за:",
+  "campaigns.back": "← Всички кампании",
+  "campaigns.raised": "{raised} от {goal} събрани",
+  "campaigns.of_goal": "от {goal}",
+  "campaigns.donate": "Дари",
+  "campaigns.completed": "Завършена",
+  "campaigns.until": "До {date}",
+  "campaigns.expenses": "Виж разходите",
+  "campaigns.expenses_none": "Все още няма разходи.",
+  "campaigns.expenses_total": "Общо",
+  "campaigns.title": "Кампании",
+  "campaigns.description": "Кампаниите ни за набиране на средства — колко е събрано и за какво са похарчени парите.",
+  "campaigns.none": "В момента няма кампании.",
+  "campaigns.completed_heading": "Завършени кампании"
 }

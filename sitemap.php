@@ -77,6 +77,18 @@ foreach (projects_load() as $project) {
     $urls[] = [$base . project_path($project, 'en'), null];
 }
 
+// ── Campaigns → /kampanii/ + /kampanii/SLUG/ (drafts are not public) ───────
+if (module_enabled_with_needs('campaign')) {
+    require_once __DIR__ . '/includes/campaigns.php';
+    $urls[] = [$base . '/kampanii/', null];
+    $urls[] = [$base . '/en/campaigns/', null];
+    foreach (campaigns_all() as $campaign) {
+        if (!campaign_is_public($campaign)) continue;
+        $urls[] = [$base . campaign_path($campaign, 'bg'), null];
+        $urls[] = [$base . campaign_path($campaign, 'en'), null];
+    }
+}
+
 // ── Pages created in Admin → Страници: published ones only ────────────────
 require_once __DIR__ . '/includes/created_pages.php';
 foreach (cpage_all() as $cp) {

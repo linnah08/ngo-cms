@@ -109,11 +109,11 @@ function modules_registry(?array $replace = null): array
         ],
         'campaign' => [
             'label'       => 'Кампании',
-            'description' => 'Кампания за набиране на средства: страница с цел и напредък и награди за дарителите.',
+            'description' => 'Кампании за набиране на средства — няколко едновременно, всяка със своя страница, цел, напредък и списък с разходите.',
             'off_warning' => 'Изключвате кампаниите. Страниците на кампанията ще изчезнат от сайта и посетителите няма да могат да ги отварят.',
             'needs'        => [],
             'admin_pages'  => ['campaign.php', 'campaign-backers.php', 'pledge-view.php'],
-            'public_paths' => ['/campaign/', '/en/campaign/', '/api/campaign-payment-return.php'],
+            'public_paths' => ['/campaign/', '/en/campaign/', '/api/campaign-payment-return.php', '/kampanii/', '/en/campaigns/'],
             'pending'      => static function (PDO $pdo): ?string {
                 $n = (int) $pdo->query(
                     "SELECT COUNT(*) FROM campaign_pledges
