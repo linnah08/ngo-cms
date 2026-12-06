@@ -100,6 +100,15 @@ final class AdminVolunteerExpensesHttpTest extends TestCase
         $this->assertStringContainsString('№ ' . volunteer_report_number_label($a['number']), $body);
     }
 
+    public function test_status_defaults_to_all(): void
+    {
+        $a = $this->report(['10.00'], 'По подразбиране.', vol_name: 'Доброволка Три');
+        volunteer_reports_mark_reimbursed(self::$pdo, [$a['report']], 0, false);
+        $body = $this->page(['volunteer' => (string) $a['volunteer']]);
+        $this->assertStringContainsString('№ ' . volunteer_report_number_label($a['number']), $body);
+        $this->assertMatchesRegularExpression('/<option value="all" selected>Всички<\/option>/u', $body);
+    }
+
     public function test_manual_rows_are_flagged(): void
     {
         $r = $this->report(['5.00']);

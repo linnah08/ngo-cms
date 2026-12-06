@@ -168,7 +168,7 @@ function volunteer_expense_save_edit(PDO $pdo, int $id): void
 }
 
 // ── Filters ──────────────────────────────────────────────────────────────────
-$f_status = in_array($_GET['status'] ?? '', ['submitted', 'reimbursed', 'cancelled', 'all'], true) ? $_GET['status'] : 'submitted';
+$f_status = in_array($_GET['status'] ?? '', ['submitted', 'reimbursed', 'cancelled', 'all'], true) ? $_GET['status'] : 'all';
 $f_case   = (int) ($_GET['case'] ?? 0);
 $f_vol    = (int) ($_GET['volunteer'] ?? 0);
 $f_report = (int) ($_GET['report'] ?? 0);
@@ -237,10 +237,10 @@ $read_badge = [
 <form method="get" style="<?= $card ?>display:flex;flex-wrap:wrap;gap:.75rem;align-items:end;">
   <div><label for="f-status" style="display:block;font-weight:600;font-size:.85rem;margin-bottom:.25rem;">Статус</label>
     <select id="f-status" name="status" style="<?= $inp ?>">
+      <option value="all"<?= $f_status === 'all' ? ' selected' : '' ?>>Всички</option>
       <option value="submitted"<?= $f_status === 'submitted' ? ' selected' : '' ?>>За възстановяване</option>
       <option value="reimbursed"<?= $f_status === 'reimbursed' ? ' selected' : '' ?>>Възстановени</option>
       <option value="cancelled"<?= $f_status === 'cancelled' ? ' selected' : '' ?>>Анулирани</option>
-      <option value="all"<?= $f_status === 'all' ? ' selected' : '' ?>>Всички</option>
     </select></div>
   <div><label for="f-case" style="display:block;font-weight:600;font-size:.85rem;margin-bottom:.25rem;">Млад човек</label>
     <select id="f-case" name="case" style="<?= $inp ?>"><option value="">Всички</option>
@@ -251,7 +251,7 @@ $read_badge = [
       <?php foreach ($all_vols as $v): ?><option value="<?= (int) $v['id'] ?>"<?= $f_vol === (int) $v['id'] ? ' selected' : '' ?>><?= h($v['name']) ?></option><?php endforeach; ?>
     </select></div>
   <div><button type="submit" style="<?= $btn2 ?>">Покажи</button>
-    <?php if ($f_report > 0 || $f_case || $f_vol || $f_status !== 'submitted'): ?><a href="/admin/volunteer-expenses.php" style="margin-left:.5rem;font-size:.85rem;">Изчисти</a><?php endif; ?></div>
+    <?php if ($f_report > 0 || $f_case || $f_vol || $f_status !== 'all'): ?><a href="/admin/volunteer-expenses.php" style="margin-left:.5rem;font-size:.85rem;">Изчисти</a><?php endif; ?></div>
 </form>
 
 <?php if (!$reports): ?>
