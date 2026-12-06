@@ -63,7 +63,8 @@ final class VolunteerPageHttpTest extends TestCase
         $v = volunteer_create(self::$pdo, 'Тест Доброволка', 'vp' . bin2hex(random_bytes(3)) . '@test.local', '0888');
         self::$volunteer_ids[] = $v['id'];
         if ($iban !== null) self::$pdo->prepare('UPDATE volunteers SET iban = ? WHERE id = ?')->execute([$iban, $v['id']]);
-        $v['case'] = volunteer_case_create(self::$pdo, $case_name, $v['id']);
+        // Its own limit, so the amounts shown don't depend on the site's „Лимит на човек“ setting.
+        $v['case'] = volunteer_case_create(self::$pdo, $case_name, $v['id'], VOLUNTEER_DEFAULT_LIMIT);
         return $v;
     }
 
