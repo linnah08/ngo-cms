@@ -27,6 +27,7 @@ const DIST_TABS = [
 function dist_redirect(int $product_id, string $tab, array $keep = []): never
 {
     $q = array_filter($keep, fn($v) => $v !== null && $v !== '');
+    $_SESSION['dist_flash_at'] = $tab;   // the save message is shown where the page opens
     header('Location: /admin/distribution.php' . ($q ? '?' . http_build_query($q) : '') . '#' . $tab);
     exit;
 }
@@ -234,7 +235,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         case 'update_allocation':
             $id = (int) ($_POST['id'] ?? 0);
             $r  = distribution_update_allocation($pdo, $id, (int) ($_POST['quantity'] ?? 0), dist_post_price('unit_price_eur'),
-                trim((string) ($_POST['allocated_on'] ?? '')), dist_post_text('notes'));
+                trim((string) ($_POST['allocated_on'] ?? '')), dist_post_text('notes'), !empty($_POST['use_shop_stock']));
             if (!$r['ok']) {
                 $fail($r['error']);
             } else {
@@ -524,15 +525,26 @@ $box = 'background:#fff;border:1px solid var(--border);border-radius:var(--radiu
   <a href="/admin/products.php" class="btn btn--outline">← Продукти</a>
 </div>
 
-<div role="status" aria-live="polite">
+<?php
+// Save messages sit right above the tabs: after a save the page scrolls to the
+// tabs, so a message at the top of the page was out of sight — an error there
+// looked like a save that silently did nothing.
+$flash_at = (string) ($_SESSION['dist_flash_at'] ?? '');
+unset($_SESSION['dist_flash_at']);
+$flash_box = function (): void {
+    static $done = false;   // shown once: above the stock table or, otherwise, above the tabs
+    if ($done) return;
+    $done = true; ?>
+<div role="status" aria-live="polite" id="distFlash">
 <?php foreach (flash_get() as $_flash): ?>
   <div class="admin-alert admin-alert--<?= h($_flash['type']) ?>" style="margin-bottom:1.5rem;">
     <strong><?= $_flash['type'] === 'error' ? '⚠ Не е записано: ' : '✓ ' ?></strong><?= h($_flash['message']) ?>
   </div>
 <?php endforeach; ?>
 </div>
+<?php }; ?>
 
-<?php if (!$products): ?>
+<?php if (!$products): $flash_box(); ?>
   <div style="<?= $box ?>">
     <p style="margin:0;">Още няма продукти. Първо <a href="/admin/product-edit.php">добавете продукт</a> — после тук ще може да следите колко бройки сте произвели и на кого сте ги дали.</p>
   </div>
@@ -582,6 +594,7 @@ $box = 'background:#fff;border:1px solid var(--border);border-radius:var(--radiu
       }
   }
 ?>
+<?php if ($flash_at === 'stock-all') $flash_box(); ?>
 <section id="stock-all" style="<?= $box ?>padding:1.5rem;" aria-labelledby="distAllTitle">
   <h2 id="distAllTitle" style="font-size:1.15rem;margin:0 0 .35rem;">Наличност — всички продукти</h2>
   <p class="dist-hint" style="margin:0 0 1rem;max-width:75ch;line-height:1.55;">
@@ -706,6 +719,8 @@ $box = 'background:#fff;border:1px solid var(--border);border-radius:var(--radiu
     Запишете останалите <?= $n((int) $it['shop_surplus']) ?> бр. в „Разпределения“ като „Онлайн магазин“, без отметката за наличността в магазина.
   </p>
 <?php endforeach; ?>
+
+<?php $flash_box(); ?>
 
 <!-- ── Tabs ───────────────────────────────────────────────────────────────── -->
 <nav aria-label="Раздели" id="distTabs" style="display:flex;flex-wrap:wrap;gap:.25rem;border-bottom:2px solid var(--border);margin-bottom:1rem;">
@@ -909,9 +924,15 @@ $box = 'background:#fff;border:1px solid var(--border);border-radius:var(--radiu
               <?php endif; ?>
               <label for="<?= $eid ?>-d">Дата<input type="date" id="<?= $eid ?>-d" name="allocated_on" value="<?= h(substr($a['allocated_on'], 0, 10)) ?>" required></label>
               <label for="<?= $eid ?>-n">Бележка<input type="text" id="<?= $eid ?>-n" name="notes" maxlength="1000" value="<?= h((string) $a['notes']) ?>"></label>
+              <label class="admin-checkbox" style="display:flex;flex-direction:row;align-items:center;gap:.5rem;text-transform:none;letter-spacing:normal;min-height:44px;">
+                <input type="checkbox" name="use_shop_stock" value="1" checked aria-describedby="<?= $eid ?>-sh">
+                <span><?= $a['destination'] === 'online' ? 'Промени и наличността в онлайн магазина' : 'Разликата е от онлайн магазина' ?></span>
+              </label>
               <button type="submit" class="btn btn--primary">Запази</button>
             </form>
-            <p class="dist-hint" style="margin:.5rem 0 0;">Това поправя само записа. Наличността в магазина не се променя — за нея ползвайте „Поправи наличността“ в раздел „Партиди“.</p>
+            <p class="dist-hint" style="margin:.5rem 0 0;" id="<?= $eid ?>-sh"><?= $a['destination'] === 'online'
+                ? 'С отметката наличността в магазина се променя с толкова бройки, с колкото промените записа. Без нея се поправя само записът.'
+                : 'Ако увеличите количеството, допълнителните бройки се вадят от наличността в онлайн магазина. Ако го намалите, разликата се връща в магазина. Махнете отметката, ако разликата не е от магазина, а от склада.' ?></p>
             <?php if ($a['protocol_file_path']): ?>
               <p class="dist-hint" style="margin:.5rem 0 0;">Запазването обновява протокол № <?= h($a['protocol_formatted_number']) ?> с новите данни. Ако вече е подписан, разпечатайте и подпишете новия.</p>
             <?php endif; ?>
@@ -1439,7 +1460,9 @@ $box = 'background:#fff;border:1px solid var(--border);border-radius:var(--radiu
   // After saving or filtering, the page opens on its tab: show the tabs, not the top of the page.
   if (tabKeys.indexOf(location.hash.slice(1)) !== -1) {
     // Instant and measured: the admin's smooth scrolling made scrollIntoView overshoot.
-    var nav = document.getElementById('distTabs');
+    // A save message, when there is one, sits just above the tabs — scroll to it.
+    var flash = document.getElementById('distFlash');
+    var nav = flash && flash.children.length ? flash : document.getElementById('distTabs');
     // Leave room for the admin's sticky top bar, so the tabs aren't hidden under it.
     var bar = document.querySelector('.admin-topbar');
     var pos = bar ? getComputedStyle(bar).position : '';

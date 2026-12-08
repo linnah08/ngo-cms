@@ -377,6 +377,85 @@ final class DistributionTest extends TestCase
         $this->assertFalse(distribution_update_allocation(self::$pdo, 999999999, 1, 1.0, '2026-02-02')['ok']);
     }
 
+    public function testRaisingASaleTakesTheExtraFromTheShopWhenTicked(): void
+    {
+        // Everything produced went to the shop; 3 were sold in person off the shelf.
+        $pid = $this->product();
+        $this->batch($pid, 10);
+        $this->assertTrue($this->alloc($pid, 'online', 10, ['shop' => true])['ok']);
+        $id = $this->alloc($pid, 'personal', 3, ['shop' => true])['id'];
+        $this->assertSame(7, distribution_online_stock(self::$pdo, $pid, null));
+        $this->assertSame(0, distribution_available(self::$pdo, $pid, null));
+
+        // Unticked: the warehouse is empty, and the error points at the checkbox.
+        $r = distribution_update_allocation(self::$pdo, $id, 5, 8.0, '2026-02-01');
+        $this->assertFalse($r['ok']);
+        $this->assertStringContainsString('Най-много: 3', $r['error']);
+        $this->assertStringContainsString('отметката', $r['error']);
+
+        // Ticked: the 2 extra come off the shop, by the same rule as a new record.
+        $r = distribution_update_allocation(self::$pdo, $id, 5, 8.0, '2026-02-01', null, true);
+        $this->assertTrue($r['ok'], $r['error'] ?? '');
+        $this->assertSame(5, (int) self::$pdo->query("SELECT quantity FROM distribution_allocations WHERE id = $id")->fetchColumn());
+        $this->assertSame(5, distribution_online_stock(self::$pdo, $pid, null));
+        $this->assertSame(5, distribution_total_allocated(self::$pdo, $pid, null, 'online'));
+        $this->assertSame(0, distribution_available(self::$pdo, $pid, null));
+
+        // More than the shop holds is refused and changes nothing.
+        $r = distribution_update_allocation(self::$pdo, $id, 11, 8.0, '2026-02-01', null, true);
+        $this->assertFalse($r['ok']);
+        $this->assertStringContainsString('само 5', $r['error']);
+        $this->assertSame(5, distribution_online_stock(self::$pdo, $pid, null));
+
+        // Lowering it ticked puts the items back on the shop shelf, not in the warehouse.
+        $this->assertTrue(distribution_update_allocation(self::$pdo, $id, 2, 8.0, '2026-02-01', null, true)['ok']);
+        $this->assertSame(8, distribution_online_stock(self::$pdo, $pid, null));
+        $this->assertSame(8, distribution_total_allocated(self::$pdo, $pid, null, 'online'));
+        $this->assertSame(0, distribution_available(self::$pdo, $pid, null));
+
+        // Lowering it unticked returns them to the warehouse; the shop is untouched.
+        $this->assertTrue(distribution_update_allocation(self::$pdo, $id, 1, 8.0, '2026-02-01')['ok']);
+        $this->assertSame(8, distribution_online_stock(self::$pdo, $pid, null));
+        $this->assertSame(1, distribution_available(self::$pdo, $pid, null));
+    }
+
+    public function testLoweringASaleTickedWithNoShopRecordsAddsOne(): void
+    {
+        // Shop stock kept by hand: nothing recorded as sent to the shop.
+        $pid = $this->product(6, 'standard', 12.0);
+        $this->batch($pid, 10);
+        $id = $this->alloc($pid, 'personal', 4, ['shop' => true])['id'];
+        $this->assertSame(2, distribution_online_stock(self::$pdo, $pid, null));
+
+        $this->assertTrue(distribution_update_allocation(self::$pdo, $id, 1, 10.0, '2026-02-03', null, true)['ok']);
+        $this->assertSame(5, distribution_online_stock(self::$pdo, $pid, null));
+        $this->assertSame(3, distribution_total_allocated(self::$pdo, $pid, null, 'online'), 'a shop record covers the items put back');
+        $this->assertSame(6, distribution_available(self::$pdo, $pid, null), 'pool unchanged');
+        $row = self::$pdo->query("SELECT unit_price_eur, allocated_on FROM distribution_allocations WHERE destination = 'online' AND product_id = $pid")->fetch();
+        $this->assertSame(12.0, (float) $row['unit_price_eur']);
+        $this->assertSame('2026-02-03', substr((string) $row['allocated_on'], 0, 10));
+    }
+
+    public function testEditingAShopRecordMovesShopStockOnlyWhenTicked(): void
+    {
+        $pid = $this->product();
+        $this->batch($pid, 10);
+        $id = $this->alloc($pid, 'online', 4, ['shop' => true])['id'];
+
+        $this->assertTrue(distribution_update_allocation(self::$pdo, $id, 6, 10.0, '2026-02-01', null, true)['ok']);
+        $this->assertSame(6, distribution_online_stock(self::$pdo, $pid, null));
+        $this->assertTrue(distribution_update_allocation(self::$pdo, $id, 5, 10.0, '2026-02-01', null, true)['ok']);
+        $this->assertSame(5, distribution_online_stock(self::$pdo, $pid, null));
+        $this->assertTrue(distribution_update_allocation(self::$pdo, $id, 7, 10.0, '2026-02-01')['ok']);
+        $this->assertSame(5, distribution_online_stock(self::$pdo, $pid, null), 'unticked: record only');
+
+        // Can't take out of the shop more than it holds.
+        distribution_set_online_stock(self::$pdo, $pid, null, 1);
+        $r = distribution_update_allocation(self::$pdo, $id, 4, 10.0, '2026-02-01', null, true);
+        $this->assertFalse($r['ok']);
+        $this->assertStringContainsString('само 1', $r['error']);
+    }
+
     // ── sales ──────────────────────────────────────────────────────────────────
 
     public function testSalesAndPayments(): void

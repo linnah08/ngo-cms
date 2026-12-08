@@ -598,6 +598,56 @@ function _distribution_drain_online(PDO $pdo, int $product_id, ?int $variant_id,
 }
 
 /**
+ * $quantity items come off the shop shelf: live stock goes down by all of
+ * them; the 'online' records cover what they can, the unallocated pool
+ * ($available) the rest. Same rule for a distributor, a sale in person, a
+ * sample and a write-off, on a new record and on a correction that raises one.
+ * The caller holds the transaction and the product lock.
+ *
+ * @return string|null the error to show, or null when done
+ */
+function _distribution_take_from_shop(PDO $pdo, int $product_id, ?int $variant_id, int $quantity, int $available): ?string
+{
+    $live = distribution_online_stock($pdo, $product_id, $variant_id);
+    if ($quantity > $live) {
+        return "В магазина в момента има само " . max(0, $live) . " бр. — не може да извадите {$quantity} бр. Махнете отметката, ако бройките не са от магазина, или първо поправете наличността в магазина (горе, „Поправи наличността“).";
+    }
+    $in_records = distribution_total_allocated($pdo, $product_id, $variant_id, 'online');
+    $from_pool  = $quantity - min($quantity, $in_records);
+    if ($from_pool > $available) {
+        return 'Няма толкова неразпределени бройки. Налични: ' . max(0, $available) . ' бр. Добавете партида, ако има нова стока.';
+    }
+    _distribution_drain_online($pdo, $product_id, $variant_id, $quantity - $from_pool);
+    if ($from_pool > 0) distribution_adjust_online_stock($pdo, $product_id, $variant_id, -$from_pool);
+    return null;
+}
+
+/**
+ * $quantity items go back onto the shop shelf — the reverse of
+ * _distribution_take_from_shop(): live stock goes up, and the newest 'online'
+ * record grows by them (a new 'online' record when there is none), so they
+ * count as in the shop rather than unallocated.
+ */
+function _distribution_return_to_shop(PDO $pdo, int $product_id, ?int $variant_id, int $quantity, string $on): void
+{
+    if ($quantity <= 0) return;
+    [$where, $params] = _distribution_scope($product_id, $variant_id);
+    $stmt = $pdo->prepare("SELECT id FROM distribution_allocations WHERE destination = 'online' AND $where ORDER BY id DESC LIMIT 1");
+    $stmt->execute($params);
+    if ($row_id = $stmt->fetchColumn()) {
+        $pdo->prepare('UPDATE distribution_allocations SET quantity = quantity + ? WHERE id = ?')->execute([$quantity, $row_id]);
+    } else {
+        $price = $pdo->prepare('SELECT price_eur FROM products WHERE id = ?');
+        $price->execute([$product_id]);
+        $pdo->prepare(
+            "INSERT INTO distribution_allocations (product_id, variant_id, destination, quantity, unit_price_eur, allocated_on)
+             VALUES (?, ?, 'online', ?, ?, ?)"
+        )->execute([$product_id, $variant_id, $quantity, (float) $price->fetchColumn(), $on]);
+    }
+    distribution_adjust_online_stock($pdo, $product_id, $variant_id, $quantity);
+}
+
+/**
  * Hand out stock of an item.
  *
  * $use_shop_stock is the per-entry checkbox on the form (ticked by default for
@@ -655,20 +705,9 @@ function distribution_create_allocation(
         $available = distribution_available($pdo, $product_id, $variant_id);
 
         if ($use_shop_stock && $destination !== 'online') {
-            // The items come off the shop shelf: live stock goes down by all of
-            // them; the 'online' records cover what they can, the pool the rest.
-            // Same rule for a distributor, a sale in person, a sample and a write-off.
-            $live = distribution_online_stock($pdo, $product_id, $variant_id);
-            if ($quantity > $live) {
-                return ['ok' => false, 'error' => "В магазина в момента има само " . max(0, $live) . " бр. — не може да извадите {$quantity} бр. Махнете отметката, ако бройките не са от магазина, или първо поправете наличността в магазина (горе, „Поправи наличността“)."];
+            if ($err = _distribution_take_from_shop($pdo, $product_id, $variant_id, $quantity, $available)) {
+                return ['ok' => false, 'error' => $err];
             }
-            $in_records = distribution_total_allocated($pdo, $product_id, $variant_id, 'online');
-            $from_pool  = $quantity - min($quantity, $in_records);
-            if ($from_pool > $available) {
-                return ['ok' => false, 'error' => 'Няма толкова неразпределени бройки. Налични: ' . max(0, $available) . ' бр. Добавете партида, ако има нова стока.'];
-            }
-            _distribution_drain_online($pdo, $product_id, $variant_id, $quantity - $from_pool);
-            if ($from_pool > 0) distribution_adjust_online_stock($pdo, $product_id, $variant_id, -$from_pool);
         } elseif ($quantity > $available) {
             $hint = $destination === 'online' ? '' : ' Ако бройките са взети от онлайн магазина, сложете отметката „Извади ги и от наличността в онлайн магазина“.';
             return ['ok' => false, 'error' => 'Няма толкова неразпределени бройки. Налични: ' . max(0, $available) . ' бр. Добавете партида, ако има нова стока.' . $hint];
@@ -691,16 +730,23 @@ function distribution_create_allocation(
 /**
  * Correct an allocation's numbers. Who it went to doesn't change. Refused when
  * it would hand out more than was produced, or leave a distributor with less
- * than they already reported sold. Never touches live shop stock.
+ * than they already reported sold.
+ *
+ * $use_shop_stock is the same checkbox as on a new record (ticked by default)
+ * and moves only the difference:
+ *   - 'online': live shop stock goes up or down with the record;
+ *   - every other destination: a raise takes the extra items off the shop
+ *     shelf by the same rule as a new record; a cut puts them back on it.
+ * Unticked, the difference comes from / goes back to the unallocated pool only.
  *
  * @return array{ok: bool, error?: string}
  */
-function distribution_update_allocation(PDO $pdo, int $id, int $quantity, float $unit_price_eur, string $allocated_on, ?string $notes = null): array
+function distribution_update_allocation(PDO $pdo, int $id, int $quantity, float $unit_price_eur, string $allocated_on, ?string $notes = null, bool $use_shop_stock = false): array
 {
     if ($quantity <= 0) return ['ok' => false, 'error' => 'Количеството трябва да е поне 1.'];
     if (!distribution_date($allocated_on)) return ['ok' => false, 'error' => 'Моля въведете валидна дата.'];
 
-    return _distribution_tx($pdo, function () use ($pdo, $id, $quantity, $unit_price_eur, $allocated_on, $notes): array {
+    return _distribution_tx($pdo, function () use ($pdo, $id, $quantity, $unit_price_eur, $allocated_on, $notes, $use_shop_stock): array {
         $stmt = $pdo->prepare('SELECT * FROM distribution_allocations WHERE id = ?');
         $stmt->execute([$id]);
         $a = $stmt->fetch();
@@ -714,14 +760,41 @@ function distribution_update_allocation(PDO $pdo, int $id, int $quantity, float 
         $vid = $a['variant_id'] !== null ? (int) $a['variant_id'] : null;
         _distribution_lock_product($pdo, $pid);
 
-        $max = distribution_available($pdo, $pid, $vid) + (int) $a['quantity'];
-        if ($quantity > $max) {
-            return ['ok' => false, 'error' => "Няма толкова неразпределени бройки. Най-много: {$max} бр."];
-        }
         if ($a['destination'] === 'distributor') {
             $held = distribution_distributor_stock($pdo, (int) $a['distributor_id'], $pid, $vid);
             if ($quantity < $held['sold']) {
                 return ['ok' => false, 'error' => "Дистрибуторът вече е продал {$held['sold']} бр. — не може да намалите под това количество."];
+            }
+        }
+
+        $delta     = $quantity - (int) $a['quantity'];
+        $available = distribution_available($pdo, $pid, $vid);
+        $online    = $a['destination'] === 'online';
+        $from_shop = $use_shop_stock && !$online && $delta > 0;
+
+        if (!$from_shop && $delta > $available) {
+            $max  = $available + (int) $a['quantity'];
+            $hint = $online ? '' : ' Ако допълнителните бройки са взети от онлайн магазина, сложете отметката „Разликата е от онлайн магазина“.';
+            return ['ok' => false, 'error' => "Няма толкова неразпределени бройки. Най-много: {$max} бр." . $hint];
+        }
+        if ($use_shop_stock && $online && $delta < 0) {
+            $live = distribution_online_stock($pdo, $pid, $vid);
+            if (-$delta > $live) {
+                return ['ok' => false, 'error' => 'В магазина в момента има само ' . max(0, $live) . ' бр. — не може да извадите ' . (-$delta) . ' бр. Махнете отметката, ако бройките вече не са в магазина.'];
+            }
+        }
+
+        // Shop moves first — they only touch 'online' rows, never this one
+        // unless it is itself 'online', and then only live stock moves.
+        if ($use_shop_stock && $delta !== 0) {
+            if ($online) {
+                distribution_adjust_online_stock($pdo, $pid, $vid, $delta);
+            } elseif ($delta > 0) {
+                if ($err = _distribution_take_from_shop($pdo, $pid, $vid, $delta, $available)) {
+                    return ['ok' => false, 'error' => $err];
+                }
+            } else {
+                _distribution_return_to_shop($pdo, $pid, $vid, -$delta, $allocated_on);
             }
         }
 
@@ -733,7 +806,7 @@ function distribution_update_allocation(PDO $pdo, int $id, int $quantity, float 
 
 /**
  * Delete an allocation entered by mistake. The items go back to the
- * unallocated pool; live shop stock is left alone (as on edit). Refused when a
+ * unallocated pool; live shop stock is left alone. Refused when a
  * distributor would be left with less than they already reported sold.
  *
  * When the row was on a hand-over protocol, the protocol is re-created under
