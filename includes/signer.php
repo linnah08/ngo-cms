@@ -94,6 +94,29 @@ function signing_admin_email(): ?string
     return filter_var($email, FILTER_VALIDATE_EMAIL) ? $email : null;
 }
 
+/**
+ * Pure check: is the „нужен подпис“ email switched on? $setting is CERT_SIGN_EMAIL
+ * (Admin → Организация, „Изпращай имейл, когато сертификат чака подпис“). On
+ * unless it is '0' — a site that never saved the setting keeps getting the email.
+ */
+function cert_sign_email_enabled(string $setting): bool
+{
+    return trim($setting) !== '0';
+}
+
+/**
+ * Where to send the „нужен подпис“ email for a new donation certificate, or null
+ * when nobody signs or the signer switched the email off. Every sender of
+ * cert-needs-signature asks this, not signing_admin_email()
+ * (tests/Shop/SigningAdminTest.php checks it). Unsigned certificates are still
+ * listed on the dashboard under „Сертификати за подписване“.
+ */
+function cert_sign_notify_email(): ?string
+{
+    if (!cert_sign_email_enabled(defined('CERT_SIGN_EMAIL') ? (string) constant('CERT_SIGN_EMAIL') : '')) return null;
+    return signing_admin_email();
+}
+
 /** Pure check: is $user (a session user) the $signer? */
 function admin_is_signer(array $user, ?array $signer): bool
 {

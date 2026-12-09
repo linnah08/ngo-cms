@@ -305,7 +305,7 @@ require_once $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/admin-header.php';
         <?php endforeach; ?>
       </select>
       <span id="hint-signing_admin_id" style="<?= $hint ?>max-width:60rem;">
-        Този човек рисува подписа си в „Подпис“, подписва сертификатите и получава имейл, когато сертификат чака подпис.
+        Този човек рисува подписа си в „Подпис“ и подписва сертификатите.
         В списъка са само хората с роля „Администратор“ (от „Потребители“).
         Ако изберете друг човек, той трябва да нарисува свой подпис — запазеният подпис е на предишния и не се прехвърля.
       </span>
@@ -314,6 +314,14 @@ require_once $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/admin-header.php';
         <span style="<?= $hint ?>color:#c0392b;">Няма потребители с роля „Администратор“. Добавете такъв в „Потребители“.</span>
       <?php endif; ?>
     </div>
+    <label class="admin-checkbox" style="margin-top:1rem;">
+      <input type="checkbox" name="cert_sign_email" value="1" aria-describedby="hint-cert_sign_email" <?= cert_sign_email_enabled($val('cert_sign_email')) ? 'checked' : '' ?>>
+      Изпращай имейл, когато сертификат чака подпис
+    </label>
+    <p class="admin-meta" id="hint-cert_sign_email" style="margin:0;line-height:1.6;">
+      Имейлът отива при човека, който подписва — по един за всеки нов сертификат.
+      Без него сертификатите, които чакат подпис, се виждат на таблото в „Сертификати за подписване“.
+    </p>
   </section>
   <?php endif; ?>
 

@@ -270,7 +270,7 @@ function campaign_bank_donation_issue_cert(PDO $pdo, int $orderId): ?string
         return $e instanceof DocumentIssueError ? $e->getMessage() : 'Сертификатът не можа да бъде създаден.';
     }
 
-    if (($signer = signing_admin_email()) !== null) {
+    if (($signer = cert_sign_notify_email()) !== null) {
         send_mail(
             $signer,
             admin_mail_subject('Сертификат за дарение #' . $issued['formatted_number'] . ' — нужен подпис'),

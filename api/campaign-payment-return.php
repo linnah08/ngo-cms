@@ -222,8 +222,8 @@ function generate_campaign_cert(PDO $pdo, array $pledge): void
         $order_id = pledge_ensure_order_row($pdo, $pledge);
         pledge_insert_cert_document($pdo, $order_id, $num, $formatted, ltrim($rel_path, '/'));
 
-        // Notify signing admin
-        if (function_exists('send_mail') && ($signer_email = signing_admin_email()) !== null) {
+        // Notify signing admin, unless they switched the email off
+        if (function_exists('send_mail') && ($signer_email = cert_sign_notify_email()) !== null) {
             require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/email-templates.php';
             send_mail(
                 $signer_email,

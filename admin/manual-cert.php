@@ -165,8 +165,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 VALUES (?, ?, ?, ?, ?)
             ')->execute([$order_id, 'donation_cert', $doc_number, $doc_formatted, $rel_path]);
 
-            // Notify the signer (nobody chosen: the dashboard asks the admins to choose)
-            if (($signer_email = signing_admin_email()) !== null) {
+            // Notify the signer, unless they switched the email off (nobody chosen: the dashboard asks the admins to choose)
+            if (($signer_email = cert_sign_notify_email()) !== null) {
                 send_mail(
                     $signer_email,
                     admin_mail_subject('Сертификат за дарение #' . $doc_formatted . ' — нужен подпис'),

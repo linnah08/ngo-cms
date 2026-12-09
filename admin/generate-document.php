@@ -119,9 +119,10 @@ if ($doc_type === 'credit_note' && $refund_id === 0) {
     );
 }
 
-// Notify the signer when a donation cert is ready. Nobody chosen: the dashboard
-// tells the admins to choose someone (signer_missing_notice_html()).
-if ($doc_type === 'donation_cert' && ($signer_email = signing_admin_email()) !== null) {
+// Notify the signer when a donation cert is ready, unless they switched the email
+// off. Nobody chosen: the dashboard tells the admins to choose someone
+// (signer_missing_notice_html()).
+if ($doc_type === 'donation_cert' && ($signer_email = cert_sign_notify_email()) !== null) {
     send_mail(
         $signer_email,
         admin_mail_subject('Сертификат за дарение #' . $doc_formatted . ' — нужен подпис'),

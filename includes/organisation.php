@@ -72,6 +72,7 @@ function org_fields(): array
         'admin_logo_white' => 'ADMIN_LOGO_WHITE',   // '1': the logo is shown white in the admin's dark side menu
         'site_launched'    => 'SITE_LAUNCHED',     // set by „Пусни сайта“ (admin/launch.php), not by the form
         'signing_admin_id' => 'SIGNING_ADMIN_ID',  // user id of who signs donation certificates; see includes/signer.php
+        'cert_sign_email'  => 'CERT_SIGN_EMAIL',   // '0': no „нужен подпис“ email to the signer; see cert_sign_notify_email()
     ] + org_module_fields();
 }
 
@@ -160,7 +161,7 @@ function org_hidden_fields(): array
     $newsletter = module_enabled_with_needs('newsletter');
     if (!$newsletter) array_push($hidden, 'newsletter_band', 'newsletter_band_color');
     if (!module_enabled_with_needs('shop') && !module_enabled_with_needs('donations')) $hidden[] = 'order_prefix';
-    if (!module_certificates_enabled()) $hidden[] = 'signing_admin_id';
+    if (!module_certificates_enabled()) array_push($hidden, 'signing_admin_id', 'cert_sign_email');
     if (!$newsletter || !module_enabled_with_needs('donations')) {
         array_push($hidden, 'newsletter_donate_cta', 'newsletter_donate_heading_bg', 'newsletter_donate_heading_en',
             'newsletter_donate_text_bg', 'newsletter_donate_text_en');
@@ -495,6 +496,8 @@ function org_validate(array $in, array $themeKeys, ?array $signerIds = null): ar
     $v['newsletter_donate_shop'] = ($in['newsletter_donate_shop'] ?? '') === '1' ? '1' : '0';
     $v['shop_donate_button'] = ($in['shop_donate_button'] ?? '') === '1' ? '1' : '0';
     $v['admin_logo_white'] = ($in['admin_logo_white'] ?? '') === '1' ? '1' : '0';
+    // The „нужен подпис“ email is on by default, but an unticked box is saved as '0' like the others.
+    $v['cert_sign_email'] = ($in['cert_sign_email'] ?? '') === '1' ? '1' : '0';
 
     foreach (['launch_banner_bg' => 'на български', 'launch_banner_en' => 'на английски'] as $k => $lang) {
         if (mb_strlen($v[$k]) > 200) {
