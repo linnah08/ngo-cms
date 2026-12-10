@@ -24,6 +24,14 @@ function error_alert_ensure_table(): void
 }
 
 /**
+ * Error classes that are one problem however their message reads: the other
+ * shop's site being down (SharedStock) fails the count check, sales and undos,
+ * each worded differently and carrying timing numbers — all raised from one
+ * place. One email a day for them.
+ */
+const ERROR_ALERT_ONE_PER_CLASS = ['SharedStock'];
+
+/**
  * @param bool $force_immediate email now even when alerts are set to a digest
  *                              (used for payment errors — money is involved)
  */
@@ -77,23 +85,23 @@ function error_alert_capture(string $error_class, string $message, string $file,
  * A payment error counts as already emailed forever: its message names one order
  * and the bank's reason, so the first email says all there is — the unpaid-orders
  * job hitting it again every run until the order is cancelled adds nothing.
+ * For the classes in ERROR_ALERT_ONE_PER_CLASS the message isn't compared.
  */
 function error_alert_sent_recently(array $row): bool
 {
-    $window = ($row['error_class'] ?? '') === 'PaymentError' ? '' : ' AND sent_at > NOW() - INTERVAL 1 DAY';
+    $class  = (string)($row['error_class'] ?? '');
+    $window = $class === 'PaymentError' ? '' : ' AND sent_at > NOW() - INTERVAL 1 DAY';
+    $by_class = in_array($class, ERROR_ALERT_ONE_PER_CLASS, true);
     $stmt = get_pdo()->prepare(
         'SELECT 1 FROM error_alerts
-          WHERE id <> ? AND error_class = ? AND message = ? AND file = ? AND line = ?
+          WHERE id <> ? AND error_class = ? AND file = ? AND line = ?'
+        . ($by_class ? '' : ' AND message = ?') . '
             AND sent_at IS NOT NULL' . $window . '
           LIMIT 1'
     );
-    $stmt->execute([
-        (int)($row['id'] ?? 0),
-        (string)($row['error_class'] ?? ''),
-        (string)($row['message'] ?? ''),
-        (string)($row['file'] ?? ''),
-        (int)($row['line'] ?? 0),
-    ]);
+    $args = [(int)($row['id'] ?? 0), $class, (string)($row['file'] ?? ''), (int)($row['line'] ?? 0)];
+    if (!$by_class) $args[] = (string)($row['message'] ?? '');
+    $stmt->execute($args);
     return $stmt->fetchColumn() !== false;
 }
 
@@ -108,7 +116,9 @@ function error_alert_send_immediate(array $row, string $email): void
         }
 
         // Flood protection: skip if the same error was sent within the last 5 minutes
-        $hash     = md5(($row['error_class'] ?? '') . ($row['message'] ?? '') . ($row['file'] ?? '') . (string)($row['line'] ?? 0));
+        $hash     = in_array($row['error_class'] ?? '', ERROR_ALERT_ONE_PER_CLASS, true)
+            ? md5($row['error_class'] . ($row['file'] ?? '') . (string)($row['line'] ?? 0))
+            : md5(($row['error_class'] ?? '') . ($row['message'] ?? '') . ($row['file'] ?? '') . (string)($row['line'] ?? 0));
         $lastHash = setting_get('error_alert_last_hash');
         $lastAt   = setting_get('error_alert_last_hash_at');
         if ($lastHash === $hash && $lastAt !== '' && (time() - (int)strtotime($lastAt)) < 300) {

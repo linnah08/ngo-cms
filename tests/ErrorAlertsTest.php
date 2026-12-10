@@ -204,6 +204,23 @@ final class ErrorAlertsTest extends TestCase
         )));
     }
 
+    public function testSharedStockOutageIsEmailedOnceADayWhateverTheDetails(): void
+    {
+        // The other shop's site being down fails the count check and stock changes,
+        // each with its own wording and timing numbers: still one outage, one email a day.
+        $this->insertAlert('Shared stock: home.example — could not be reached, so its products keep the last stock count seen here. (HTTP 0 Operation timed out after 10001 milliseconds)', date('Y-m-d H:i:s', time() - 900), 'SharedStock');
+        $this->assertTrue(error_alert_sent_recently($this->alertRow($this->insertAlert(
+            'Shared stock: home.example — could not be reached, so a stock change for one of its products did not go through. (HTTP 0 Operation timed out after 10002 milliseconds)', null, 'SharedStock'
+        ))));
+    }
+
+    public function testSharedStockOutageIsEmailedAgainTheNextDay(): void
+    {
+        self::cleanUp();
+        $this->insertAlert('Shared stock: home.example — down (1)', date('Y-m-d H:i:s', time() - 2 * 86400), 'SharedStock');
+        $this->assertFalse(error_alert_sent_recently($this->alertRow($this->insertAlert('Shared stock: home.example — down (2)', null, 'SharedStock'))));
+    }
+
     // ── AI auto-fix groundwork: polling API support ─────────────────────────
     // (No ai_status/outcome tracking here — that lands with the routine itself.)
 
