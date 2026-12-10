@@ -16,6 +16,7 @@ require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/payment/order_partial_refund
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/order_email_composer.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/couriers/order_shipment.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/donation_cert_delete.php';
+require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/donation_cert_name.php';
 
 admin_require_shop();
 
@@ -132,6 +133,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($action === 'delete_cert') {
         $why = donation_cert_delete($pdo, (int) $id);
         $q   = $why === '' ? 'doc_success=' . urlencode('Сертификатът е изтрит. Можете да генерирате нов.') : 'doc_error=' . urlencode($why);
+        header('Location: /admin/order-view.php?id=' . (int) $id . '&' . $q);
+        exit;
+    }
+
+    // ── Correct the donor's name on the certificate (also a signed one) and issue it again
+    if ($action === 'correct_cert_name') {
+        $why = donation_cert_correct_name($pdo, (int) $id, (string) ($_POST['cert_name'] ?? ''), (string) (admin_user()['name'] ?? ''));
+        $q   = $why === '' ? 'doc_success=' . urlencode('Името е поправено и сертификатът е генериран отново. Подпишете го, за да бъде изпратен на дарителя.') : 'doc_error=' . urlencode($why);
         header('Location: /admin/order-view.php?id=' . (int) $id . '&' . $q);
         exit;
     }
@@ -1460,6 +1469,8 @@ require $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/admin-header.php';
             </form>
             <?php endif; ?>
           </div>
+          <?php $cnf_order = $order; $cnf_signed = !empty($existing_cert['signed_at']);
+                require $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/cert-name-form.php'; ?>
         <?php elseif (!empty($order['donation_cert_not_needed_at'])): ?>
           <div style="font-size:.8rem;color:var(--text-muted);margin-bottom:.5rem;">
             <span style="background:#eef0f2;color:#374151;border-radius:4px;padding:.1rem .45rem;font-size:.7rem;font-weight:600;">Не е нужен</span>

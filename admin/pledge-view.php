@@ -9,6 +9,7 @@ require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/mailer.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/email-templates.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/pledge_documents.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/donation_cert_delete.php';
+require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/donation_cert_name.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/pledge_shipping.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/order_email_composer.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/signer.php';   // who signs certificates (also for a site that kept an older config.php)
@@ -144,6 +145,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
         $email_draft = ['preset' => $_post_str('email_preset'), 'subject' => $_post_str('email_subject'), 'body' => $_post_str('email_body')]
                      + ['docs' => $_email_opts['doc_ids'], 'new_email' => $_email_opts['new_email']];
+    }
+
+    // ── Correct the supporter's name on the certificate (also a signed one) ──
+    if ($action === 'correct_cert_name') {
+        $why = $order ? donation_cert_correct_name($pdo, (int) $order['id'], (string) ($_POST['cert_name'] ?? ''), (string) (admin_user()['name'] ?? ''))
+                      : 'Няма сертификат, на който да се поправи името.';
+        if ($why === '') {
+            header('Location: /admin/pledge-view.php?id=' . $id . '&doc_success=' . urlencode('Името е поправено и сертификатът е генериран отново. Подпишете го, за да бъде изпратен на дарителя.'));
+            exit;
+        }
+        $errors[] = $why;
     }
 
     // ── Delete an unsigned cert (to generate it again with a new number) ──────
@@ -371,6 +383,8 @@ $pledge_phone = $pledge['phone'] ?? null;
       </form>
       <?php endif; ?>
     </div>
+    <?php if ($order) { $cnf_order = $order; $cnf_signed = !empty($cert_doc['signed_at']);
+            require $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/cert-name-form.php'; } ?>
     <?php if (empty($cert_doc['signed_at'])): ?>
       <?= signer_missing_notice_html(signing_admin(), module_certificates_enabled(), admin_is_admin()) /* fixed text */ ?>
     <?php endif; ?>
