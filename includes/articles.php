@@ -78,7 +78,7 @@ function social_post_limit(string $platform): int {
     return match ($platform) {
         'insta'    => 2200,
         'linkedin' => 3000,
-        default    => 63206,   // Facebook: effectively unlimited
+        default    => 5000,    // Facebook through Buffer: it refuses a longer post
     };
 }
 

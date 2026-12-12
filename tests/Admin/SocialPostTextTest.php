@@ -100,9 +100,21 @@ final class SocialPostTextTest extends TestCase
         $this->assertMatchesRegularExpression("/• точка номер \\d+ от списъка с неща …\n\nПрочетете повече: /u", $r['text']);
     }
 
-    public function testFacebookNeverCuts(): void
+    public function testLongFacebookPostIsCutWithLink(): void
     {
-        $r = social_post_text('Заглавие', '<p>' . str_repeat('а', 20000) . '</p>', self::URL, 'fb');
+        // Buffer refuses a Facebook post over 5000 characters ("Invalid post").
+        $body = str_repeat('<p>Едно дълго изречение за статията, което се повтаря.</p>', 200);
+        $r = social_post_text('Заглавие', $body, self::URL, 'fb');
+        $this->assertTrue($r['cut']);
+        $this->assertSame(5000, $r['limit']);
+        $this->assertLessThanOrEqual(5000, $r['length']);
+        $this->assertStringEndsWith("повтаря. …\n\nПрочетете повече: " . self::URL, $r['text']);
+    }
+
+    public function testShortFacebookPostIsNotCut(): void
+    {
+        $body = '<p>' . str_repeat('а', 4000) . '</p>';
+        $r = social_post_text('Заглавие', $body, self::URL, 'fb');
         $this->assertFalse($r['cut']);
     }
 
