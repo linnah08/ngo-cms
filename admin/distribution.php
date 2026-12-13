@@ -18,10 +18,11 @@ $pdo = get_pdo();
 
 const DIST_TABS = [
     'batches'      => 'Партиди',
-    'allocations'  => 'Разпределения',
-    'sales'        => 'Продажби',
+    'records'      => 'Записи',
     'distributors' => 'Дистрибутори',
 ];
+/** Old tab addresses (bookmarks, links in emails) that now open „Записи“. */
+const DIST_TAB_ALIASES = ['allocations' => 'records', 'sales' => 'records'];
 
 /** Back to this page on a tab, keeping the list filters. */
 function dist_redirect(int $product_id, string $tab, array $keep = []): never
@@ -103,7 +104,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     $action = (string) ($_POST['action'] ?? '');
     $pid    = 0;
-    $keep   = array_intersect_key($_POST, array_flip(['fp', 'af', 'av', 'sd', 'sp', 'sv', 'archived', 'df', 'dq']));
+    $keep   = array_intersect_key($_POST, array_flip(['fp', 'rk', 'rd', 'ru', 'rv', 'archived', 'df', 'dq']));
     $keep   = array_map(fn($v) => is_string($v) ? mb_substr($v, 0, 20) : '', $keep);
     $ok     = function (string $msg) { flash_set('success', $msg); };
     $fail   = function (string $msg) { flash_set('error', $msg); };
@@ -174,63 +175,51 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
             dist_redirect($pid, 'distributors', $keep);
 
-        case 'allocate':
-            $recipient   = (string) ($_POST['recipient'] ?? '');
-            $destination = in_array($recipient, ['online', 'personal', 'sample'], true) ? $recipient : 'distributor';
-            $dist_id     = $destination === 'distributor' ? (int) $recipient : null;
-            $lines       = dist_post_lines();
+        case 'record':
+            // The „Записи“ form: what happened decides where the record goes.
+            $kind     = in_array($_POST['kind'] ?? '', DISTRIBUTION_RECORD_KINDS, true) ? (string) $_POST['kind'] : '';
+            $dist_id  = (int) ($_POST['distributor_id'] ?? 0);
+            $date     = trim((string) ($_POST['date'] ?? ''));
+            $notes    = dist_post_text('notes');
+            $use_shop = !empty($_POST['use_shop_stock']);
+            $gift     = ($_POST['gift_type'] ?? '') === 'writeoff' ? 'writeoff' : 'sample';
+            $lines    = dist_post_lines();
+            $r        = ['ok' => false, 'error' => 'Моля изберете какво записвате.'];
             if (is_string($lines)) {
-                $fail($lines);
-                dist_redirect($pid, 'allocations', $keep);
+                $r = ['ok' => false, 'error' => $lines];
+            } elseif (in_array($kind, ['distributor', 'dist_sale'], true) && !$dist_id) {
+                $r = ['ok' => false, 'error' => 'Моля изберете дистрибутор.'];
+            } elseif (in_array($kind, ['personal', 'online', 'distributor'], true)) {
+                // One line per product (or variant) — several at once, one protocol for a distributor.
+                $r = distribution_allocate_items($pdo, $lines, $kind, $kind === 'distributor' ? $dist_id : null, $date, $notes, $use_shop);
+            } elseif ($kind === 'gift') {
+                $r = distribution_give_out_many($pdo, $gift, $lines, $date, $gift === 'sample' ? dist_post_text('sample_recipient', 150) : null, $notes, $use_shop);
+            } elseif ($kind === 'dist_sale') {
+                $paid = !empty($_POST['payment_received']);
+                $r = distribution_record_sales_items($pdo, $dist_id, $lines, $date, $paid,
+                    $paid ? trim((string) ($_POST['payment_received_on'] ?? '')) : null, $notes);
             }
-            // One line per product (or variant) — several to the same recipient at once.
-            $r   = distribution_allocate_items(
-                $pdo, $lines, $destination, $dist_id ?: null, trim((string) ($_POST['allocated_on'] ?? '')),
-                dist_post_text('notes'), !empty($_POST['use_shop_stock']), dist_post_text('sample_recipient', 150)
-            );
-            $ids = $r['ids'] ?? [];
             if (!$r['ok']) {
+                // The form opens again on the same choice, so the fix is one step away.
+                $_SESSION['dist_rec_last'] = ['kind' => $kind, 'distributor' => $dist_id, 'gift' => $gift];
                 $fail($r['error']);
-            } elseif ($destination === 'distributor') {
-                $p = distribution_issue_protocol($pdo, $ids[0], $_SERVER['DOCUMENT_ROOT'], $ids);
+            } elseif ($kind === 'distributor') {
+                $ids = $r['ids'];
+                $p   = distribution_issue_protocol($pdo, $ids[0], $_SERVER['DOCUMENT_ROOT'], $ids);
                 $p['ok']
-                    ? $ok('Записано. Приемо-предавателен протокол № ' . $p['number'] . ' е готов — отворете го от таблицата, за да го разпечатате.')
+                    ? $ok('Записано. Приемо-предавателен протокол № ' . $p['number'] . ' е готов — отворете го от списъка, за да го разпечатате.')
                     : $fail('Даването е записано, но: ' . $p['error']);
             } else {
-                $ok('Записано.');
+                $qty = (int) ($r['quantity'] ?? 0);
+                $ok(match (true) {
+                    $kind === 'personal'  => 'Продажбата е записана — ' . $qty . ' бр.',
+                    $kind === 'dist_sale' => 'Продажбата на дистрибутора е записана — ' . $qty . ' бр.',
+                    $kind === 'online'    => 'Записано — ' . $qty . ' бр. към онлайн магазина.',
+                    $gift === 'sample'    => 'Записани безплатни мостри: ' . $qty . ' бр. за „' . dist_post_text('sample_recipient', 150) . '“.',
+                    default               => 'Отписани: ' . $qty . ' бр.',
+                });
             }
-            dist_redirect($pid, 'allocations', $keep);
-
-        case 'give_out_many':
-            // Free samples / write-off for several products at once (the
-            // "всички продукти" form). Boxes are named qty[<product>_<variant or 0>].
-            $kind  = in_array($_POST['kind'] ?? '', DISTRIBUTION_FREE_DESTINATIONS, true) ? (string) $_POST['kind'] : '';
-            $lines = [];
-            foreach ((array) ($_POST['qty'] ?? []) as $key => $q) {
-                if (!preg_match('/^(\d+)_(\d+)$/', (string) $key, $m)) continue;
-                $q = trim((string) $q);
-                if ($q === '') continue;
-                $qi = filter_var($q, FILTER_VALIDATE_INT);
-                if ($qi === false) {
-                    $fail('Броят трябва да е цяло число.');
-                    dist_redirect($pid, 'stock-all', $keep);
-                }
-                $lines[] = ['product_id' => (int) $m[1], 'variant_id' => (int) $m[2] ?: null, 'quantity' => (int) $qi];
-            }
-            $recipient = $kind === 'sample' ? dist_post_text('sample_recipient', 150) : null;
-            $r = distribution_give_out_many(
-                $pdo, $kind, $lines, trim((string) ($_POST['allocated_on'] ?? '')),
-                $recipient, dist_post_text('notes'), !empty($_POST['use_shop_stock'])
-            );
-            $of = fn(array $r): string => $r['count'] . ($r['count'] === 1 ? ' продукт' : ' продукта');
-            if (!$r['ok']) {
-                $fail($r['error']);
-            } elseif ($kind === 'sample') {
-                $ok('Записани безплатни мостри: ' . $r['quantity'] . ' бр. (' . $of($r) . ') за „' . $recipient . '“.');
-            } else {
-                $ok('Отписани: ' . $r['quantity'] . ' бр. (' . $of($r) . ').');
-            }
-            dist_redirect($pid, 'stock-all', $keep);
+            dist_redirect($pid, 'records', $keep);
 
         case 'update_allocation':
             $id = (int) ($_POST['id'] ?? 0);
@@ -249,7 +238,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $ok('Записът е обновен.');
                 }
             }
-            dist_redirect($pid, 'allocations', $keep);
+            dist_redirect($pid, 'records', $keep);
 
         case 'delete_allocation':
             $r = distribution_delete_allocation($pdo, (int) ($_POST['id'] ?? 0), $_SERVER['DOCUMENT_ROOT']);
@@ -264,27 +253,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             } else {
                 $fail('Записът е изтрит, но: ' . $r['protocol']['error']);
             }
-            dist_redirect($pid, 'allocations', $keep);
+            dist_redirect($pid, 'records', $keep);
 
         case 'regenerate_protocol':
             $p = distribution_issue_protocol($pdo, (int) ($_POST['id'] ?? 0), $_SERVER['DOCUMENT_ROOT']);
             $p['ok'] ? $ok('Протокол № ' . $p['number'] . ' е създаден отново.') : $fail($p['error']);
-            dist_redirect($pid, 'allocations', $keep);
-
-        case 'record_sale':
-            $paid    = !empty($_POST['payment_received']);
-            $dist_id = (int) ($_POST['distributor_id'] ?? 0);
-            $date    = trim((string) ($_POST['sale_date'] ?? ''));
-            $paid_on = $paid ? trim((string) ($_POST['payment_received_on'] ?? '')) : null;
-            $lines   = dist_post_lines();
-            if (is_string($lines)) {
-                $fail($lines);
-                dist_redirect($pid, 'sales', $keep);
-            }
-            // One line per product (or variant) the distributor sold.
-            $r = distribution_record_sales_items($pdo, $dist_id, $lines, $date, $paid, $paid_on, dist_post_text('notes'));
-            $r['ok'] ? $ok(count($r['ids']) > 1 ? 'Продажбите са записани (' . $r['quantity'] . ' бр.).' : 'Продажбата е записана.') : $fail($r['error']);
-            dist_redirect($pid, 'sales', $keep);
+            dist_redirect($pid, 'records', $keep);
 
         case 'update_sale':
             $paid = !empty($_POST['payment_received']);
@@ -293,12 +267,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $paid, $paid ? trim((string) ($_POST['payment_received_on'] ?? '')) : null, dist_post_text('notes')
             );
             $r['ok'] ? $ok('Продажбата е запазена.') : $fail($r['error']);
-            dist_redirect($pid, 'sales', $keep);
+            dist_redirect($pid, 'records', $keep);
 
         case 'delete_sale':
             $r = distribution_delete_sale($pdo, (int) ($_POST['id'] ?? 0));
             $r['ok'] ? $ok('Продажбата е изтрита.') : $fail($r['error']);
-            dist_redirect($pid, 'sales', $keep);
+            dist_redirect($pid, 'records', $keep);
 
         case 'sales_paid':
             $ids  = dist_post_ids();
@@ -309,7 +283,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $n = distribution_set_sales_paid($pdo, $ids, $paid, date('Y-m-d'));
                 $ok($paid ? "Отбелязани като платени: {$n}." : "Отбелязани като неплатени: {$n}.");
             }
-            dist_redirect($pid, 'sales', $keep);
+            dist_redirect($pid, 'records', $keep);
     }
 
     $fail('Непознато действие.');
@@ -350,16 +324,15 @@ $f_prod    = (int) ($_GET['fp'] ?? 0);
 $f_product = $f_prod ? distribution_product($pdo, $f_prod) : null;
 if (!$f_product) $f_prod = 0;
 $f_items   = $f_product && $f_product['type'] === 'variant' ? distribution_product_items($pdo, $f_product) : [];
-$f_alloc   = mb_substr((string) ($_GET['af'] ?? ''), 0, 20);
-$f_alloc_v = $f_items ? (int) ($_GET['av'] ?? 0) : 0;
-$f_sale_d  = (int) ($_GET['sd'] ?? 0);
-$f_sale_p  = in_array($_GET['sp'] ?? '', ['paid', 'unpaid'], true) ? $_GET['sp'] : '';
-$f_sale_v  = $f_items ? (int) ($_GET['sv'] ?? 0) : 0;
+$f_rec_k   = in_array($_GET['rk'] ?? '', DISTRIBUTION_RECORD_KINDS, true) ? (string) $_GET['rk'] : '';
+$f_rec_d   = (int) ($_GET['rd'] ?? 0);
+$f_rec_u   = ($_GET['ru'] ?? '') === '1';
+$f_rec_v   = $f_items ? (int) ($_GET['rv'] ?? 0) : 0;
 $f_arch    = ($_GET['archived'] ?? '') === '1';
 $f_dist    = in_array($_GET['df'] ?? '', ['holding', 'unpaid'], true) ? $_GET['df'] : '';
 $f_dist_q  = mb_substr(trim((string) ($_GET['dq'] ?? '')), 0, 100);
-$keep_get  = array_filter(['fp' => $f_prod ?: '', 'af' => $f_alloc, 'av' => $f_alloc_v ?: '', 'sd' => $f_sale_d ?: '', 'sp' => $f_sale_p,
-                           'sv' => $f_sale_v ?: '', 'archived' => $f_arch ? '1' : '', 'df' => $f_dist, 'dq' => $f_dist_q],
+$keep_get  = array_filter(['fp' => $f_prod ?: '', 'rk' => $f_rec_k, 'rd' => $f_rec_d ?: '', 'ru' => $f_rec_u ? '1' : '',
+                           'rv' => $f_rec_v ?: '', 'archived' => $f_arch ? '1' : '', 'df' => $f_dist, 'dq' => $f_dist_q],
                           fn($v) => $v !== '');
 
 $all_distributors    = $pdo->query('SELECT * FROM distribution_distributors ORDER BY active DESC, name')->fetchAll();
@@ -376,34 +349,11 @@ $stmt = $pdo->prepare(
 $stmt->execute($f_prod ? [$f_prod] : []);
 $batches = $stmt->fetchAll();
 
-$where  = $f_prod ? ['a.product_id = ?'] : ['1 = 1'];
-$params = $f_prod ? [$f_prod] : [];
-if (in_array($f_alloc, ['online', 'personal', 'sample', 'writeoff', 'distributor'], true)) {
-    $where[] = 'a.destination = ?'; $params[] = $f_alloc;
-} elseif (preg_match('/^d(\d+)$/', $f_alloc, $m)) {
-    $where[] = 'a.distributor_id = ?'; $params[] = (int) $m[1];
-}
-if ($f_alloc_v) { $where[] = 'a.variant_id = ?'; $params[] = $f_alloc_v; }
-$stmt = $pdo->prepare(
-    "SELECT a.*, d.name AS distributor_name, $name_cols FROM distribution_allocations a
-       LEFT JOIN distribution_distributors d ON d.id = a.distributor_id " . sprintf($name_join, 'a')
-    . ' WHERE ' . implode(' AND ', $where) . ' ORDER BY a.allocated_on DESC, a.id DESC'
-);
-$stmt->execute($params);
-$allocations = $stmt->fetchAll();
-
-$where  = $f_prod ? ['s.product_id = ?'] : ['1 = 1'];
-$params = $f_prod ? [$f_prod] : [];
-if ($f_sale_d) { $where[] = 's.distributor_id = ?'; $params[] = $f_sale_d; }
-if ($f_sale_p) { $where[] = 's.payment_received = ?'; $params[] = $f_sale_p === 'paid' ? 1 : 0; }
-if ($f_sale_v) { $where[] = 's.variant_id = ?'; $params[] = $f_sale_v; }
-$stmt = $pdo->prepare(
-    "SELECT s.*, d.name AS distributor_name, $name_cols FROM distribution_sales s
-       JOIN distribution_distributors d ON d.id = s.distributor_id " . sprintf($name_join, 's')
-    . ' WHERE ' . implode(' AND ', $where) . ' ORDER BY s.sale_date DESC, s.id DESC'
-);
-$stmt->execute($params);
-$sales = $stmt->fetchAll();
+// „Всички записи“: hand-overs and distributor sales in one list, newest first.
+$records = distribution_records($pdo, [
+    'product_id' => $f_prod, 'variant_id' => $f_rec_v, 'kind' => $f_rec_k, 'distributor_id' => $f_rec_d, 'unpaid' => $f_rec_u,
+]);
+$rec_filtered = $f_prod || $f_rec_k || $f_rec_d || $f_rec_u || $f_rec_v;
 
 // Distributors with their numbers — all products together, or the filtered one.
 $totals = distribution_distributor_totals($pdo, $f_prod ?: null);
@@ -427,12 +377,29 @@ $archived_count = count($all_distributors) - count($active_distributors);
 // What each distributor still holds, per item — the sale form shows only those.
 $holdings = distribution_distributor_holdings($pdo);
 
-$dest_labels = [
-    'online'   => 'Онлайн магазин',
-    'personal' => 'Продадени лично',
-    'sample'   => 'Безплатни мостри',
-    'writeoff' => 'Отписани (повредени, изгубени)',
+// The „Какво записвате?“ choices: icon, title, what it covers.
+$rec_kinds = [
+    'personal'    => ['🛍️', 'Продадох лично', 'на базар, на ръка, на събитие'],
+    'distributor' => ['📦', 'Дадох на дистрибутор', 'прави се протокол за подпис'],
+    'dist_sale'   => ['🧾', 'Дистрибутор продаде', 'и дали е платил'],
+    'online'      => ['🌐', 'Пратих към онлайн магазина', 'бройките стават за продажба'],
+    'gift'        => ['🎁', 'Подарих или отписах', 'мостри, повредени, изгубени'],
 ];
+// How a record shows in the list: icon, text, colours (text / border / background, AA on white).
+$rec_badges = [
+    'personal'    => ['🛍️', 'Лична продажба',          '#065f46', '#10b981', '#ecfdf5'],
+    'distributor' => ['📦', 'Дадено на дистрибутор',   '#1e3a8a', '#60a5fa', '#eff6ff'],
+    'dist_sale'   => ['🧾', 'Продажба от дистрибутор', '#5b21b6', '#a78bfa', '#f5f3ff'],
+    'online'      => ['🌐', 'Към онлайн магазина',     '#115e59', '#2dd4bf', '#f0fdfa'],
+    'sample'      => ['🎁', 'Подарък',                 '#9a3412', '#fb923c', '#fff7ed'],
+    'writeoff'    => ['🗑️', 'Отписано',                '#374151', '#9ca3af', '#f9fafb'],
+];
+// Where the form opens: on the choice that just failed, else on „Продадох лично“.
+$rec_last = (array) ($_SESSION['dist_rec_last'] ?? []);
+unset($_SESSION['dist_rec_last']);
+$rec_kind = in_array($rec_last['kind'] ?? '', DISTRIBUTION_RECORD_KINDS, true) ? $rec_last['kind'] : 'personal';
+$rec_dist = (int) ($rec_last['distributor'] ?? 0);
+$rec_gift = ($rec_last['gift'] ?? '') === 'writeoff' ? 'writeoff' : 'sample';
 
 $page_head_extra = '<style>
 .dist-page input[type=number],.dist-page input[type=date],.dist-page input[type=email],.dist-page select{padding:.5rem .75rem;border:1px solid #6b7280;border-radius:6px;font-size:.9rem;font-family:inherit;background:#fff;min-height:44px;box-sizing:border-box;}
@@ -442,6 +409,37 @@ $page_head_extra = '<style>
 /* Single-row forms: the site-wide label margin pushed the fields above the button, and the variant picker came unstyled. */
 .dist-page .dist-inline label{display:flex;flex-direction:column;gap:.35rem;font-weight:600;font-size:.875rem;color:var(--text);margin:0;}
 .dist-page .dist-inline .btn{min-height:44px;}
+.dist-page [hidden]{display:none!important;}
+/* „Записи“ — one field pattern so every row lines up: a one-line title of fixed height,
+   indented to start where the text inside the box starts, then a 44px box. */
+.dist-page .rec-f{display:flex;flex-direction:column;gap:.4rem;margin:0;min-width:0;text-transform:none;letter-spacing:normal;}
+.dist-page .rec-lt{display:block;height:1.25rem;line-height:1.25rem;padding-left:calc(1rem + 1px);white-space:nowrap;font-size:.8rem;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--text);}
+.dist-page .rec-opt{font-weight:400;text-transform:none;letter-spacing:normal;color:#4b5563;}
+.dist-page .rec-f input,.dist-page .rec-f select{width:100%;height:44px;min-height:44px;margin:0;padding:0 1rem;font-size:1rem;border:1px solid #6b7280;border-radius:6px;box-sizing:border-box;background:#fff;}
+.dist-page .rec-f select{padding-right:2.5rem;background:#fff url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 width=%2712%27 height=%278%27 viewBox=%270 0 12 8%27%3E%3Cpath d=%27M1 1l5 5 5-5%27 fill=%27none%27 stroke=%27%23374151%27 stroke-width=%272%27/%3E%3C/svg%3E") no-repeat right 1rem center;cursor:pointer;}
+.dist-page .rec-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(14rem,1fr));gap:1rem 1.25rem;align-items:start;}
+.dist-page .rec-check,.dist-page .rec-filters .rec-check{display:flex;flex-direction:row;align-items:center;gap:.6rem;margin:0;font-size:1rem;font-weight:400;text-transform:none;letter-spacing:normal;color:var(--text);cursor:pointer;}
+.dist-page .rec-check input{width:22px;height:22px;margin:0;accent-color:#14796d;flex:none;}
+.dist-page .rec-kinds{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:.75rem;}
+.dist-page .rec-kind{grid-column:span 2;display:flex;position:relative;}
+.dist-page .rec-kind:nth-child(4),.dist-page .rec-kind:nth-child(5){grid-column:span 3;}
+@media (min-width:1500px){.dist-page .rec-kinds{grid-template-columns:repeat(5,minmax(0,1fr));}.dist-page .rec-kind,.dist-page .rec-kind:nth-child(4),.dist-page .rec-kind:nth-child(5){grid-column:auto;}}
+@media (max-width:700px){.dist-page .rec-kinds{grid-template-columns:1fr;}.dist-page .rec-kind,.dist-page .rec-kind:nth-child(4),.dist-page .rec-kind:nth-child(5){grid-column:auto;}}
+.dist-page .rec-kind input{position:absolute;top:0;left:0;width:1px;height:1px;opacity:0;margin:0;}
+.dist-page .rec-kind label{flex:1;display:flex;gap:.6rem;align-items:flex-start;margin:0;padding:.8rem 2.4rem .8rem .9rem;min-height:64px;box-sizing:border-box;border:2px solid #9ca3af;border-radius:10px;background:#fff;cursor:pointer;text-transform:none;letter-spacing:normal;font-size:1rem;color:var(--text);}
+.dist-page .rec-kind strong{display:block;font-size:.95rem;}
+.dist-page .rec-kind small{display:block;margin-top:.15rem;font-size:.8rem;color:#4b5563;}
+.dist-page .rec-kind input:checked+label{border-color:#14796d;background:#e8f6f4;box-shadow:inset 0 0 0 1px #14796d;}
+.dist-page .rec-kind input:checked+label::after{content:"✓";position:absolute;top:.6rem;right:.7rem;width:1.4rem;height:1.4rem;border-radius:50%;background:#14796d;color:#fff;font-size:.8rem;font-weight:700;display:flex;align-items:center;justify-content:center;}
+.dist-page .rec-kind input:focus-visible+label{outline:3px solid #1b998b;outline-offset:2px;}
+.dist-page .rec-line{display:grid;grid-template-columns:minmax(0,1fr) 7rem 11rem auto;gap:.4rem 1.25rem;align-items:end;padding:.75rem 0;border-bottom:1px solid var(--border);}
+.dist-page .rec-noprice .rec-line{grid-template-columns:minmax(0,1fr) 7rem auto;}
+.dist-page .rec-noprice .rec-price{display:none;}
+.dist-page .rec-rm{height:44px;display:inline-flex;align-items:center;justify-self:start;margin:0;font-size:.95rem;}
+.dist-page .rec-have{display:block;padding-left:calc(1rem + 1px);margin:0;min-height:1.2em;font-size:.85rem;font-weight:400;color:#4b5563;text-transform:none;letter-spacing:normal;}
+.dist-page .rec-line .rec-have{grid-column:1/-1;}
+@media (max-width:700px){.dist-page .rec-line,.dist-page .rec-noprice .rec-line{grid-template-columns:1fr 1fr;}.dist-page .rec-line .rec-prod,.dist-page .rec-line .rec-rm{grid-column:1/-1;}}
+.dist-page .rec-table td{vertical-align:middle;}
 </style>';
 
 require $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/admin-header.php';
@@ -475,25 +473,21 @@ $product_filter = function (string $id) use ($products, $f_prod): string {
 };
 
 /**
- * Lines of a form: a „Продукт“ dropdown and a quantity per line (plus a price),
- * with „+ Добави още продукт“ for the next one. JS clones the <template>.
+ * One product line of the „Записи“ form: product, quantity, price and „Махни реда“
+ * on one row, the stock hint on its own row below. JS clones the <template>.
  */
-$lines_block = function (string $prefix, bool $with_price) use ($item_options): string {
-    $row = function (string $n) use ($prefix, $with_price, $item_options): string {
-        $id = $prefix . 'Line' . $n;
-        $html = '<div class="dist-line dist-inline" style="display:flex;flex-wrap:wrap;align-items:flex-end;gap:.5rem 1rem;padding:.6rem 0;border-bottom:1px solid var(--border);">'
-              . '<label for="' . $id . 'Item" style="flex:2 1 16rem;">Продукт<select name="line_item[]" id="' . $id . 'Item" data-line-item aria-describedby="' . $id . 'Hint">' . $item_options() . '</select></label>'
-              . '<label for="' . $id . 'Qty" style="flex:0 1 8rem;">Брой<input type="number" name="line_qty[]" id="' . $id . 'Qty" min="1" step="1" inputmode="numeric" data-line-qty aria-describedby="' . $id . 'Hint"></label>';
-        if ($with_price) {
-            $html .= '<label for="' . $id . 'Price" style="flex:0 1 12rem;" data-line-price-wrap>Цена за брой (€)'
-                   . '<input type="text" inputmode="decimal" name="line_price[]" id="' . $id . 'Price" data-line-price></label>';
-        }
-        return $html . '<button type="button" class="btn-link" data-line-remove style="min-height:44px;">Махни реда</button>'
-             . '<span class="dist-hint" id="' . $id . 'Hint" data-line-hint aria-live="polite" style="flex:1 1 100%;"></span></div>';
-    };
-    return '<div data-lines="' . h($prefix) . '" style="margin-top:1rem;">' . $row('1') . '</div>'
-         . '<template data-line-template="' . h($prefix) . '">' . $row('__N__') . '</template>'
-         . '<button type="button" class="btn btn--outline" data-line-add="' . h($prefix) . '" style="display:block;margin-top:.75rem;min-height:44px;">+ Добави още продукт</button>';
+$rec_line = function (string $n) use ($item_options): string {
+    $id = 'recLine' . $n;
+    return '<div class="rec-line">'
+         . '<label class="rec-f rec-prod" for="' . $id . 'Item"><span class="rec-lt">Продукт</span>'
+         . '<select name="line_item[]" id="' . $id . 'Item" data-line-item aria-describedby="' . $id . 'Hint">' . $item_options() . '</select></label>'
+         . '<label class="rec-f" for="' . $id . 'Qty"><span class="rec-lt">Брой</span>'
+         . '<input type="number" name="line_qty[]" id="' . $id . 'Qty" min="1" step="1" inputmode="numeric" data-line-qty aria-describedby="' . $id . 'Hint"></label>'
+         . '<label class="rec-f rec-price" for="' . $id . 'Price"><span class="rec-lt">Цена за брой (€)</span>'
+         . '<input type="text" inputmode="decimal" name="line_price[]" id="' . $id . 'Price" data-line-price></label>'
+         . '<button type="button" class="btn-link rec-rm" data-line-remove>Махни реда</button>'
+         . '<p class="rec-have" id="' . $id . 'Hint" data-line-hint aria-live="polite"></p>'
+         . '</div>';
 };
 
 /** Hidden fields every form on the page carries. */
@@ -552,7 +546,7 @@ $flash_box = function (): void {
 
 <p class="admin-meta" style="max-width:70ch;">
   Тук следите стока, която раздавате и извън онлайн магазина: колко бройки сте произвели (партиди), на кого сте ги дали
-  (дистрибутори, магазина, лично продадени, подаръци) и какво са продали и платили дистрибуторите.
+  (дистрибутори, магазина, лично продадени, подаръци) и какво са продали и платили дистрибуторите — всичко това в „Записи“.
 </p>
 
 <!-- ── All products at a glance + samples / write-off for several at once ─────── -->
@@ -578,21 +572,6 @@ $flash_box = function (): void {
       }
       return $html . '</td>';
   };
-  // Rows of the samples / write-off form: every active item of these products.
-  $ov_form_rows = [];
-  foreach ($overview as $o) {
-      $multi = count($o['items']) > 1 || $o['product']['type'] === 'variant';
-      foreach ($o['items'] as $it) {
-          // Hidden variants, and items with nothing left anywhere, can't be given.
-          if (!$it['active'] || ((int) $it['available'] <= 0 && (int) $it['online_stock'] <= 0)) continue;
-          $ov_form_rows[] = [
-              'key'       => (int) $o['product']['id'] . '_' . (int) ($it['variant_id'] ?? 0),
-              'label'     => $multi ? $o['product']['name_bg'] . ' — ' . $it['label'] : $o['product']['name_bg'],
-              'available' => max(0, (int) $it['available']),
-              'shop'      => max(0, (int) $it['online_stock']),
-          ];
-      }
-  }
 ?>
 <?php if ($flash_at === 'stock-all') $flash_box(); ?>
 <section id="stock-all" style="<?= $box ?>padding:1.5rem;" aria-labelledby="distAllTitle">
@@ -649,59 +628,6 @@ $flash_box = function (): void {
     </table>
   </div>
 
-  <?php if ($ov_form_rows): ?>
-  <form method="post" id="multiForm" autocomplete="off" style="margin-top:1.5rem;padding-top:1.25rem;border-top:1px solid var(--border);">
-    <?= $common() ?>
-    <input type="hidden" name="action" value="give_out_many">
-    <h3 style="font-size:1.05rem;margin:0 0 .35rem;">Подари или отпиши — няколко продукта наведнъж</h3>
-    <p class="dist-hint" style="margin:0 0 1rem;line-height:1.55;">Напишете брой срещу всеки продукт, който давате. Празните се пропускат. Записва се всичко или нищо.</p>
-
-    <fieldset style="border:0;padding:0;margin:0 0 1rem;">
-      <legend style="text-transform:none;letter-spacing:normal;font-weight:600;font-size:.9rem;margin-bottom:.4rem;">Какво записвате</legend>
-      <div style="display:flex;flex-wrap:wrap;gap:.5rem 1.5rem;">
-        <label style="text-transform:none;letter-spacing:normal;display:flex;align-items:center;gap:.5rem;min-height:44px;font-weight:400;margin:0;cursor:pointer;">
-          <input type="radio" name="kind" value="sample" checked style="width:20px;height:20px;"> Безплатни мостри (подарък)
-        </label>
-        <label style="text-transform:none;letter-spacing:normal;display:flex;align-items:center;gap:.5rem;min-height:44px;font-weight:400;margin:0;cursor:pointer;">
-          <input type="radio" name="kind" value="writeoff" style="width:20px;height:20px;"> Отписване (повредени, изгубени)
-        </label>
-      </div>
-    </fieldset>
-
-    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(14rem,1fr));gap:1rem;">
-      <label for="multiRecipient" id="multiRecipientWrap" style="text-transform:none;letter-spacing:normal;display:flex;flex-direction:column;gap:.35rem;font-weight:600;font-size:.875rem;margin:0;">На кого са подарени
-        <input type="text" name="sample_recipient" id="multiRecipient" maxlength="150" required
-               style="padding:.5rem .75rem;border:1px solid #6b7280;border-radius:6px;font-size:.9rem;min-height:44px;box-sizing:border-box;">
-        <span class="dist-hint">напр. училище, читалище, партньор</span>
-      </label>
-      <label for="multiDate" style="text-transform:none;letter-spacing:normal;display:flex;flex-direction:column;gap:.35rem;font-weight:600;font-size:.875rem;margin:0;">Дата
-        <input type="date" name="allocated_on" id="multiDate" value="<?= h($today) ?>" required>
-      </label>
-      <label for="multiNotes" style="text-transform:none;letter-spacing:normal;display:flex;flex-direction:column;gap:.35rem;font-weight:600;font-size:.875rem;margin:0;"><span id="multiNotesLabel">Бележка <span class="dist-hint">(по желание)</span></span>
-        <input type="text" name="notes" id="multiNotes" maxlength="1000"
-               style="padding:.5rem .75rem;border:1px solid #6b7280;border-radius:6px;font-size:.9rem;min-height:44px;box-sizing:border-box;">
-      </label>
-    </div>
-
-    <div style="margin-top:1.25rem;display:flex;flex-direction:column;gap:.5rem;">
-      <?php foreach ($ov_form_rows as $i => $r): $fid = 'multiQty' . $i; ?>
-        <div style="display:flex;flex-wrap:wrap;align-items:center;gap:.5rem 1rem;padding:.4rem 0;border-bottom:1px solid var(--border);">
-          <label for="<?= $fid ?>" style="text-transform:none;letter-spacing:normal;flex:1 1 14rem;font-weight:600;font-size:.95rem;margin:0;"><?= h($r['label']) ?></label>
-          <span class="dist-hint" id="<?= $fid ?>-h" style="flex:0 1 16rem;">в склада <?= $ov_n($r['available']) ?> · в магазина <?= $ov_n($r['shop']) ?></span>
-          <input type="number" name="qty[<?= h($r['key']) ?>]" id="<?= $fid ?>" min="0" step="1" inputmode="numeric"
-                 aria-describedby="<?= $fid ?>-h" placeholder="0" style="width:6rem;">
-        </div>
-      <?php endforeach; ?>
-    </div>
-
-    <label class="admin-checkbox" style="text-transform:none;letter-spacing:normal;text-transform:none;letter-spacing:normal;margin-top:1rem;min-height:44px;">
-      <input type="checkbox" name="use_shop_stock" value="1" checked>
-      <span>Извади ги и от наличността в онлайн магазина</span>
-    </label>
-    <p class="dist-hint" style="margin:.25rem 0 0;">Махнете отметката, ако бройките не са взети от стоката за онлайн магазина, а от склада.</p>
-    <button type="submit" class="btn btn--primary" id="multiSubmit" style="margin-top:1rem;min-height:44px;">Запиши мострите</button>
-  </form>
-  <?php endif; ?>
 </section>
 <?php endif; ?>
 
@@ -716,7 +642,7 @@ $flash_box = function (): void {
   <p role="note" style="margin:0 0 1rem;padding:.75rem 1rem;border:1px solid #b45309;border-radius:8px;background:#fffbeb;font-size:.875rem;line-height:1.5;">
     <strong>⚠ Сметката не излиза за „<?= h($it['label']) ?>“:</strong>
     в онлайн магазина има <?= $n((int) $it['online_stock']) ?> бр., а като изпратени към магазина са записани само <?= $n((int) $it['to_online']) ?> бр.
-    Запишете останалите <?= $n((int) $it['shop_surplus']) ?> бр. в „Разпределения“ като „Онлайн магазин“, без отметката за наличността в магазина.
+    Запишете останалите <?= $n((int) $it['shop_surplus']) ?> бр. в „Записи“ → „Пратих към онлайн магазина“, без отметката за наличността в магазина.
   </p>
 <?php endforeach; ?>
 
@@ -810,116 +736,209 @@ $flash_box = function (): void {
   <?php endif; ?>
 </section>
 
-<!-- ── Allocations ────────────────────────────────────────────────────────── -->
-<section class="dist-panel" data-panel="allocations" id="panel-allocations" style="<?= $box ?>" aria-labelledby="h-allocations">
-  <h2 id="h-allocations" style="font-size:1.1rem;margin:0 0 .5rem;">Разпределения — на кого са дадени бройките</h2>
-  <form method="post" id="allocForm">
+<!-- ── Records: what was sold, handed out, given away — one form, one list ──── -->
+<div class="dist-panel" data-panel="records" id="panel-records">
+<section style="<?= $box ?>" aria-labelledby="h-records">
+  <h2 id="h-records" style="font-size:1.1rem;margin:0 0 1rem;">Нов запис</h2>
+  <form method="post" id="recForm" autocomplete="off">
     <?= $common() ?>
-    <input type="hidden" name="action" value="allocate">
-    <div class="admin-form-grid">
-      <label for="allocRecipient">На кого
-        <select name="recipient" id="allocRecipient" required>
-          <option value="online"><?= h($dest_labels['online']) ?></option>
-          <option value="personal"><?= h($dest_labels['personal']) ?></option>
-          <option value="sample"><?= h($dest_labels['sample']) ?></option>
-          <?php if ($active_distributors): ?>
-          <optgroup label="Дистрибутори">
-            <?php foreach ($active_distributors as $d): ?>
-              <option value="<?= (int) $d['id'] ?>"><?= h($d['name']) ?></option>
-            <?php endforeach; ?>
-          </optgroup>
-          <?php endif; ?>
+    <input type="hidden" name="action" value="record">
+
+    <fieldset style="border:0;padding:0;margin:0 0 1.5rem;min-width:0;">
+      <legend style="font-weight:700;font-size:1rem;margin:0 0 .6rem;padding:0;color:var(--text);">Какво записвате?</legend>
+      <div class="rec-kinds">
+        <?php foreach ($rec_kinds as $k => [$ico, $title, $sub]): ?>
+        <div class="rec-kind">
+          <input type="radio" name="kind" id="recKind-<?= $k ?>" value="<?= $k ?>"<?= $k === $rec_kind ? ' checked' : '' ?>>
+          <label for="recKind-<?= $k ?>"><span aria-hidden="true" style="font-size:1.4rem;line-height:1;"><?= $ico ?></span><span><strong><?= h($title) ?></strong><small><?= h($sub) ?></small></span></label>
+        </div>
+        <?php endforeach; ?>
+      </div>
+    </fieldset>
+
+    <div class="rec-grid">
+      <label class="rec-f" id="recDistWrap" for="recDist"><span class="rec-lt">Дистрибутор</span>
+        <select name="distributor_id" id="recDist">
+          <option value="">— Изберете —</option>
+          <?php foreach ($active_distributors as $d): ?>
+            <option value="<?= (int) $d['id'] ?>"<?= (int) $d['id'] === $rec_dist ? ' selected' : '' ?>><?= h($d['name']) ?></option>
+          <?php endforeach; ?>
         </select>
       </label>
-      <label for="allocSample" id="allocSampleWrap" style="display:none;">На кого са подарени
-        <input type="text" name="sample_recipient" id="allocSample" maxlength="150" placeholder="напр. училище, читалище, партньор">
+      <div class="rec-f" id="recGiftWrap" role="radiogroup" aria-labelledby="recGiftLbl">
+        <span class="rec-lt" id="recGiftLbl" style="padding-left:0;">Вид</span>
+        <div style="display:flex;flex-wrap:wrap;align-items:center;gap:0 1.5rem;min-height:44px;">
+          <label class="rec-check"><input type="radio" name="gift_type" value="sample"<?= $rec_gift === 'sample' ? ' checked' : '' ?>> Подарък</label>
+          <label class="rec-check"><input type="radio" name="gift_type" value="writeoff"<?= $rec_gift === 'writeoff' ? ' checked' : '' ?>> Отписване</label>
+        </div>
+      </div>
+      <label class="rec-f" id="recRecipientWrap" for="recRecipient"><span class="rec-lt">На кого са подарени</span>
+        <input type="text" name="sample_recipient" id="recRecipient" maxlength="150" aria-describedby="recRecipientHint">
+        <span class="rec-have" id="recRecipientHint">напр. училище, читалище, партньор</span>
       </label>
-      <label for="allocDate">Дата<input type="date" name="allocated_on" id="allocDate" value="<?= h($today) ?>" required></label>
-      <label for="allocNotes"><span>Бележка <span class="dist-hint">(по желание)</span></span><input type="text" name="notes" id="allocNotes" maxlength="1000"></label>
+      <label class="rec-f" for="recDate"><span class="rec-lt" id="recDateLabel">Дата</span>
+        <input type="date" name="date" id="recDate" value="<?= h($today) ?>" required>
+      </label>
+      <label class="rec-f" for="recNotes"><span class="rec-lt"><span id="recNotesLabel">Бележка</span> <span class="rec-opt">(по желание)</span></span>
+        <input type="text" name="notes" id="recNotes" maxlength="1000">
+      </label>
     </div>
-    <?= $lines_block('alloc', true) ?>
-    <label class="admin-checkbox" id="allocShopWrap" style="margin-top:1rem;min-height:44px;">
-      <input type="checkbox" name="use_shop_stock" value="1" id="allocShop" checked>
-      <span id="allocShopText">Добави ги и към наличността в онлайн магазина</span>
-    </label>
-    <p class="dist-hint" id="allocDistHint" style="margin:.5rem 0 0;">При дистрибутор автоматично се създава приемо-предавателен протокол за подпис.<?= $active_distributors ? '' : ' Още нямате дистрибутори — добавете ги в раздел „Дистрибутори“.' ?></p>
-    <button type="submit" class="btn btn--primary" style="margin-top:1rem;">Запиши</button>
-  </form>
 
-  <form method="get" action="/admin/distribution.php#allocations" class="dist-inline" style="display:flex;flex-wrap:wrap;gap:.75rem;align-items:flex-end;margin-top:1.75rem;padding-top:1rem;border-top:1px solid var(--border);">
-    <?= $product_filter('fAllocP') ?>
-    <label for="fAlloc" style="display:flex;flex-direction:column;gap:.35rem;font-weight:600;font-size:.875rem;">Покажи
-      <select name="af" id="fAlloc">
-        <option value="">Всички</option>
-        <option value="distributor" <?= $f_alloc === 'distributor' ? 'selected' : '' ?>>Всички дистрибутори</option>
-        <?php foreach ($all_distributors as $d): ?>
-          <option value="d<?= (int) $d['id'] ?>" <?= $f_alloc === 'd' . (int) $d['id'] ? 'selected' : '' ?>>— <?= h($d['name']) ?></option>
-        <?php endforeach; ?>
-        <?php foreach ($dest_labels as $k => $l): ?>
-          <option value="<?= $k ?>" <?= $f_alloc === $k ? 'selected' : '' ?>><?= h($l) ?></option>
+    <div id="recPaidWrap" class="rec-grid" style="margin-top:1rem;align-items:end;">
+      <label class="rec-check" style="min-height:44px;"><input type="checkbox" name="payment_received" value="1" id="recPaid"> Плащането е получено</label>
+      <label class="rec-f" id="recPaidOnWrap" for="recPaidOn"><span class="rec-lt">Дата на плащане</span>
+        <input type="date" name="payment_received_on" id="recPaidOn" value="<?= h($today) ?>">
+      </label>
+    </div>
+
+    <p id="recNoDist" style="margin:1rem 0 0;">Още нямате дистрибутори. <a href="#distributors" data-goto-tab="distributors">Добавете ги в раздел „Дистрибутори“</a>.</p>
+    <p class="dist-hint" id="recHint" aria-live="polite" style="margin:1rem 0 0;font-size:.875rem;"></p>
+    <button type="button" class="btn-link" id="recFillAll" style="min-height:44px;font-size:.95rem;margin:0;">Попълни всичко, което дистрибуторът има</button>
+
+    <div data-rec-lines style="margin-top:.5rem;"><?= $rec_line('1') ?></div>
+    <template id="recLineTpl"><?= $rec_line('__N__') ?></template>
+    <button type="button" class="btn btn--outline" id="recAddLine" style="margin-top:1rem;min-height:44px;">+ Добави още продукт</button>
+    <p id="recTotal" aria-live="polite" style="margin:.75rem 0 0;text-align:right;font-size:1.05rem;"></p>
+
+    <div style="margin-top:1.25rem;padding-top:1.25rem;border-top:1px solid var(--border);">
+      <label class="rec-check" id="recShopWrap"><input type="checkbox" name="use_shop_stock" value="1" id="recShop" checked aria-describedby="recShopHint"> <span id="recShopText">Извади ги от наличността в онлайн магазина</span></label>
+      <p class="dist-hint" id="recShopHint" style="margin:.1rem 0 0;font-size:.85rem;"></p>
+      <button type="submit" class="btn btn--primary" id="recSubmit" style="margin-top:1rem;min-height:48px;">Запиши продажбата</button>
+    </div>
+  </form>
+</section>
+
+<section style="<?= $box ?>" aria-labelledby="h-records-list">
+  <h2 id="h-records-list" style="font-size:1.1rem;margin:0 0 1rem;">Всички записи</h2>
+  <form method="get" action="/admin/distribution.php#records" class="rec-filters" style="display:flex;flex-wrap:wrap;gap:1rem 1.25rem;align-items:flex-end;margin:0 0 1rem;">
+    <label class="rec-f" for="fRecP" style="width:15rem;"><span class="rec-lt">Продукт</span>
+      <select name="fp" id="fRecP">
+        <option value="">Всички продукти</option>
+        <?php foreach ($products as $p): ?>
+          <option value="<?= (int) $p['id'] ?>"<?= (int) $p['id'] === $f_prod ? ' selected' : '' ?>><?= h($p['name_bg']) ?><?= (int) $p['active'] ? '' : ' (неактивен)' ?></option>
         <?php endforeach; ?>
       </select>
     </label>
     <?php if ($f_items): ?>
-    <label for="fAllocV" style="display:flex;flex-direction:column;gap:.35rem;font-weight:600;font-size:.875rem;">Вариант
-      <select name="av" id="fAllocV">
+    <label class="rec-f" for="fRecV" style="width:12rem;"><span class="rec-lt">Вариант</span>
+      <select name="rv" id="fRecV">
         <option value="">Всички</option>
         <?php foreach ($f_items as $it): ?>
-          <option value="<?= (int) $it['variant_id'] ?>" <?= $f_alloc_v === $it['variant_id'] ? 'selected' : '' ?>><?= h($it['label']) ?></option>
+          <option value="<?= (int) $it['variant_id'] ?>"<?= $f_rec_v === $it['variant_id'] ? ' selected' : '' ?>><?= h($it['label']) ?></option>
         <?php endforeach; ?>
       </select>
     </label>
     <?php endif; ?>
-    <button type="submit" class="btn btn--outline">Филтрирай</button>
-    <?php if ($f_prod || $f_alloc || $f_alloc_v): ?><a href="/admin/distribution.php#allocations" class="btn-link" style="min-height:44px;display:inline-flex;align-items:center;">Изчисти филтъра</a><?php endif; ?>
+    <label class="rec-f" for="fRecK" style="width:15rem;"><span class="rec-lt">Покажи</span>
+      <select name="rk" id="fRecK">
+        <option value="">Всичко</option>
+        <?php foreach (['personal' => 'Лични продажби', 'distributor' => 'Дадени на дистрибутори', 'dist_sale' => 'Продажби от дистрибутори', 'online' => 'Към онлайн магазина', 'gift' => 'Подаръци и отписани'] as $k => $l): ?>
+          <option value="<?= $k ?>"<?= $f_rec_k === $k ? ' selected' : '' ?>><?= h($l) ?></option>
+        <?php endforeach; ?>
+      </select>
+    </label>
+    <label class="rec-f" for="fRecD" style="width:15rem;"><span class="rec-lt">Дистрибутор</span>
+      <select name="rd" id="fRecD">
+        <option value="">Всички</option>
+        <?php foreach ($all_distributors as $d): ?>
+          <option value="<?= (int) $d['id'] ?>"<?= $f_rec_d === (int) $d['id'] ? ' selected' : '' ?>><?= h($d['name']) ?></option>
+        <?php endforeach; ?>
+      </select>
+    </label>
+    <label class="rec-check" style="min-height:44px;"><input type="checkbox" name="ru" value="1"<?= $f_rec_u ? ' checked' : '' ?>> Само неплатени</label>
+    <button type="submit" class="btn btn--outline" style="min-height:44px;">Филтрирай</button>
+    <?php if ($rec_filtered): ?><a href="/admin/distribution.php#records" class="btn-link" style="min-height:44px;display:inline-flex;align-items:center;margin:0;font-size:.95rem;">Изчисти филтъра</a><?php endif; ?>
   </form>
 
-  <?php if ($allocations): ?>
-  <div class="admin-table-wrap" style="margin-top:1rem;">
-    <table class="admin-table">
+  <?php if ($records):
+    $has_sales = (bool) array_filter($records, fn($r) => $r['source'] === 'sale');
+    $unpaid_n  = count(array_filter($records, fn($r) => $r['source'] === 'sale' && !(int) $r['payment_received']));
+  ?>
+  <p class="dist-hint" style="margin:0 0 .5rem;font-size:.85rem;">Записи: <?= count($records) ?>.<?= $unpaid_n ? ' Неплатени продажби от дистрибутори: ' . $unpaid_n . '.' : '' ?></p>
+  <div class="admin-table-wrap">
+    <table class="admin-table rec-table">
+      <caption style="position:absolute;left:-9999px;">Всички записи — продажби, дадени бройки, подаръци и отписани</caption>
       <thead><tr>
-        <th scope="col">Дата</th><th scope="col">На кого</th><th scope="col">Продукт</th>
-        <th scope="col">Количество</th><th scope="col">Цена</th><th scope="col">Протокол</th><th scope="col"><span style="position:absolute;left:-9999px;">Действия</span></th>
+        <th scope="col" style="width:44px;"><?php if ($has_sales): ?><input type="checkbox" class="bulk-all" data-bulk="sales" aria-label="Избери всички продажби от дистрибутори" style="width:20px;height:20px;"><?php endif; ?></th>
+        <th scope="col">Дата</th><th scope="col">Какво</th><th scope="col" style="min-width:10rem;">Кой</th><th scope="col" style="min-width:12rem;">Продукт</th>
+        <th scope="col" style="text-align:right;">Брой</th><th scope="col" style="text-align:right;">Сума</th><th scope="col">Плащане / протокол</th>
+        <th scope="col"><span style="position:absolute;left:-9999px;">Действия</span></th>
       </tr></thead>
       <tbody>
-      <?php foreach ($allocations as $a): $eid = 'edit-alloc-' . (int) $a['id']; $cols = 7; ?>
+      <?php foreach ($records as $r):
+        $is_sale = $r['source'] === 'sale';
+        $eid     = ($is_sale ? 'edit-sale-' : 'edit-alloc-') . (int) $r['id'];
+        $badge   = $rec_badges[$is_sale ? 'dist_sale' : $r['destination']] ?? $rec_badges['personal'];
+        $free    = !$is_sale && in_array($r['destination'], DISTRIBUTION_FREE_DESTINATIONS, true);
+        $date_bg = dist_date_bg((string) $r['date']);
+      ?>
         <tr>
-          <td><?= h(dist_date_bg((string) $a['allocated_on'])) ?></td>
+          <td><?php if ($is_sale): ?><input type="checkbox" class="bulk-cb" data-bulk="sales" value="<?= (int) $r['id'] ?>" data-on="<?= $r['payment_received'] ? '1' : '0' ?>"
+                     aria-label="Избери продажбата от <?= h($date_bg) ?>, <?= h((string) $r['distributor_name']) ?>" style="width:20px;height:20px;"><?php endif; ?></td>
+          <td style="white-space:nowrap;"><?= h($date_bg) ?></td>
+          <td><span style="display:inline-flex;align-items:center;gap:.35rem;padding:.15rem .6rem;border-radius:999px;font-size:.8rem;font-weight:600;white-space:nowrap;color:<?= $badge[2] ?>;border:1px solid <?= $badge[3] ?>;background:<?= $badge[4] ?>;"><span aria-hidden="true"><?= $badge[0] ?></span><?= h($badge[1]) ?></span></td>
           <td>
-            <?php if ($a['destination'] === 'distributor'): ?>
-              <?= h((string) $a['distributor_name']) ?>
-            <?php else: ?>
-              <?= h($dest_labels[$a['destination']] ?? $a['destination']) ?>
-              <?php if ($a['destination'] === 'sample' && $a['sample_recipient']): ?><br><span class="dist-hint"><?= h($a['sample_recipient']) ?></span><?php endif; ?>
-            <?php endif; ?>
+            <?php if ($is_sale || $r['destination'] === 'distributor'): ?><?= h((string) $r['distributor_name']) ?>
+            <?php elseif ($r['destination'] === 'online'): ?>Онлайн магазин
+            <?php elseif ($r['destination'] === 'sample' && $r['sample_recipient']): ?><?= h((string) $r['sample_recipient']) ?>
+            <?php else: ?><span aria-label="няма">—</span><?php endif; ?>
           </td>
-          <td><?= h($item_label($a)) ?></td>
-          <td><?= (int) $a['quantity'] ?></td>
-          <td><?= in_array($a['destination'], DISTRIBUTION_FREE_DESTINATIONS, true) ? '<span class="dist-hint">безплатно</span>' : h(format_eur((float) $a['unit_price_eur'])) ?></td>
+          <td><?= h($item_label($r)) ?></td>
+          <td style="text-align:right;font-variant-numeric:tabular-nums;"><?= (int) $r['quantity'] ?></td>
+          <td style="text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;">
+            <?php if ($is_sale): ?><span aria-label="няма">—</span>
+            <?php elseif ($free): ?><span class="dist-hint">безплатно</span>
+            <?php else: ?><?= h(format_eur((int) $r['quantity'] * (float) $r['unit_price_eur'])) ?><br><span class="dist-hint"><?= (int) $r['quantity'] ?> × <?= h(format_eur((float) $r['unit_price_eur'])) ?></span><?php endif; ?>
+          </td>
           <td>
-            <?php if ($a['protocol_file_path']): ?>
-              <a href="/admin/download-distribution-protocol.php?id=<?= (int) $a['id'] ?>" target="_blank" rel="noopener" class="btn-link">№ <?= h($a['protocol_formatted_number']) ?> <span style="position:absolute;left:-9999px;">(PDF, отваря се в нов раздел)</span></a>
-            <?php elseif ($a['destination'] === 'distributor'): ?>
+            <?php if ($is_sale): ?>
+              <?php if ($r['payment_received']): ?>
+                <span class="badge badge--published">✓ Платено<?= $r['payment_received_on'] ? ' ' . h(dist_date_bg((string) $r['payment_received_on'])) : '' ?></span>
+              <?php else: ?>
+                <span class="badge badge--draft">⏳ Неплатено</span>
+              <?php endif; ?>
+            <?php elseif ($r['protocol_file_path']): ?>
+              <a href="/admin/download-distribution-protocol.php?id=<?= (int) $r['id'] ?>" target="_blank" rel="noopener" class="btn-link" style="margin:0;">№ <?= h($r['protocol_formatted_number']) ?> <span style="position:absolute;left:-9999px;">(PDF, отваря се в нов раздел)</span></a>
+            <?php elseif ($r['destination'] === 'distributor'): ?>
               <form method="post" style="display:inline;">
                 <?= $common() ?>
                 <input type="hidden" name="action" value="regenerate_protocol">
-                <input type="hidden" name="id" value="<?= (int) $a['id'] ?>">
-                <button type="submit" class="btn-link">⚠ Създай протокола отново</button>
+                <input type="hidden" name="id" value="<?= (int) $r['id'] ?>">
+                <button type="submit" class="btn-link" style="margin:0;">⚠ Създай протокола отново</button>
               </form>
             <?php else: ?>
               <span aria-label="няма">—</span>
             <?php endif; ?>
           </td>
-          <td><button type="button" class="btn-link" data-edit-toggle="<?= $eid ?>" aria-expanded="false" aria-controls="<?= $eid ?>">Поправи</button></td>
+          <td><button type="button" class="btn-link" style="margin:0;min-height:44px;" data-edit-toggle="<?= $eid ?>" aria-expanded="false" aria-controls="<?= $eid ?>">Поправи</button></td>
         </tr>
         <tr id="<?= $eid ?>" hidden>
-          <td colspan="<?= $cols ?>">
+          <td colspan="9">
+          <?php if ($is_sale): $s = $r; ?>
+            <form method="post" class="admin-form-grid" style="align-items:end;">
+              <?= $common() ?>
+              <input type="hidden" name="action" value="update_sale">
+              <input type="hidden" name="id" value="<?= (int) $s['id'] ?>">
+              <label for="<?= $eid ?>-q">Продадени (бр.)<input type="number" id="<?= $eid ?>-q" name="quantity" min="1" step="1" value="<?= (int) $s['quantity'] ?>" required></label>
+              <label for="<?= $eid ?>-d">Дата на продажба<input type="date" id="<?= $eid ?>-d" name="sale_date" value="<?= h(substr($s['sale_date'], 0, 10)) ?>" required></label>
+              <label class="admin-checkbox" style="flex-direction:row;min-height:44px;"><input type="checkbox" name="payment_received" value="1" <?= $s['payment_received'] ? 'checked' : '' ?>> Плащането е получено</label>
+              <label for="<?= $eid ?>-pd">Дата на плащане<input type="date" id="<?= $eid ?>-pd" name="payment_received_on" value="<?= h((string) ($s['payment_received_on'] ?? $today)) ?>"></label>
+              <label for="<?= $eid ?>-n">Бележка<input type="text" id="<?= $eid ?>-n" name="notes" maxlength="1000" value="<?= h((string) $s['notes']) ?>"></label>
+              <button type="submit" class="btn btn--primary">Запази</button>
+            </form>
+            <form method="post" style="margin:.75rem 0 0;" data-confirm="Изтриване на продажбата от <?= h(dist_date_bg((string) $s['sale_date'])) ?> (<?= (int) $s['quantity'] ?> бр., <?= h($s['distributor_name']) ?>)?<?= $s['payment_received'] ? ' Записът за полученото плащане също ще бъде изтрит.' : '' ?> Бройките отново ще се водят като непродадени при дистрибутора. Това не може да се върне." data-confirm-ok="Изтрий">
+              <?= $common() ?>
+              <input type="hidden" name="action" value="delete_sale">
+              <input type="hidden" name="id" value="<?= (int) $s['id'] ?>">
+              <button type="submit" class="btn-link btn-link--danger" style="min-height:44px;" aria-label="Изтрий продажбата от <?= h(dist_date_bg((string) $s['sale_date'])) ?>, <?= h($s['distributor_name']) ?>">Изтрий</button>
+            </form>
+          <?php else: $a = $r; ?>
             <form method="post" class="admin-form-grid" style="align-items:end;">
               <?= $common() ?>
               <input type="hidden" name="action" value="update_allocation">
               <input type="hidden" name="id" value="<?= (int) $a['id'] ?>">
               <label for="<?= $eid ?>-q">Количество (бр.)<input type="number" id="<?= $eid ?>-q" name="quantity" min="1" step="1" value="<?= (int) $a['quantity'] ?>" required></label>
-              <?php if (!in_array($a['destination'], DISTRIBUTION_FREE_DESTINATIONS, true)): ?>
+              <?php if (!$free): ?>
               <label for="<?= $eid ?>-p">Цена за брой (€)<input type="text" inputmode="decimal" id="<?= $eid ?>-p" name="unit_price_eur" value="<?= h(number_format((float) $a['unit_price_eur'], 2, '.', '')) ?>" required></label>
               <?php endif; ?>
               <label for="<?= $eid ?>-d">Дата<input type="date" id="<?= $eid ?>-d" name="allocated_on" value="<?= h(substr($a['allocated_on'], 0, 10)) ?>" required></label>
@@ -942,125 +961,7 @@ $flash_box = function (): void {
               <input type="hidden" name="id" value="<?= (int) $a['id'] ?>">
               <button type="submit" class="btn-link btn-link--danger" style="min-height:44px;" aria-label="Изтрий записа от <?= h(dist_date_bg((string) $a['allocated_on'])) ?>">Изтрий</button>
             </form>
-          </td>
-        </tr>
-      <?php endforeach; ?>
-      </tbody>
-    </table>
-  </div>
-  <?php else: ?>
-    <p style="margin:1.25rem 0 0;color:#4b5563;"><?= ($f_prod || $f_alloc || $f_alloc_v) ? 'Няма записи, които отговарят на филтъра.' : 'Още няма разпределения.' ?></p>
-  <?php endif; ?>
-</section>
-
-<!-- ── Sales ──────────────────────────────────────────────────────────────── -->
-<section class="dist-panel" data-panel="sales" id="panel-sales" style="<?= $box ?>" aria-labelledby="h-sales">
-  <h2 id="h-sales" style="font-size:1.1rem;margin:0 0 .5rem;">Продажби и плащания от дистрибутори</h2>
-  <?php if ($active_distributors): ?>
-  <form method="post">
-    <?= $common() ?>
-    <input type="hidden" name="action" value="record_sale">
-    <div class="admin-form-grid">
-      <label for="saleDist">Дистрибутор
-        <select name="distributor_id" id="saleDist" required>
-          <option value="">— Изберете —</option>
-          <?php foreach ($active_distributors as $d): ?>
-            <option value="<?= (int) $d['id'] ?>"><?= h($d['name']) ?></option>
-          <?php endforeach; ?>
-        </select>
-      </label>
-      <label for="saleDate">Дата на продажба<input type="date" name="sale_date" id="saleDate" value="<?= h($today) ?>" required></label>
-      <label class="admin-checkbox" style="flex-direction:row;align-self:end;min-height:44px;">
-        <input type="checkbox" name="payment_received" value="1" id="salePaid"> Плащането е получено
-      </label>
-      <label for="salePaidOn">Дата на плащане<input type="date" name="payment_received_on" id="salePaidOn" value="<?= h($today) ?>"></label>
-      <label for="saleNotes"><span>Бележка <span class="dist-hint">(по желание)</span></span><input type="text" name="notes" id="saleNotes" maxlength="1000"></label>
-    </div>
-    <p class="dist-hint" id="saleHeld" aria-live="polite" style="margin:1rem 0 0;">Изберете дистрибутор — в списъка с продукти остават само тези, които той има.</p>
-    <button type="button" class="btn-link" id="saleUseAll" style="display:block;min-height:44px;">Попълни всичко, което дистрибуторът има</button>
-    <?= $lines_block('sale', false) ?>
-    <button type="submit" class="btn btn--primary" style="margin-top:1rem;">Запиши продажба</button>
-  </form>
-  <?php else: ?>
-    <p style="margin:0;color:#4b5563;">Първо добавете дистрибутор в раздел „Дистрибутори“ и му дайте стока.</p>
-  <?php endif; ?>
-
-  <form method="get" action="/admin/distribution.php#sales" class="dist-inline" style="display:flex;flex-wrap:wrap;gap:.75rem;align-items:flex-end;margin-top:1.75rem;padding-top:1rem;border-top:1px solid var(--border);">
-    <?= $product_filter('fSaleProd') ?>
-    <label for="fSaleD" style="display:flex;flex-direction:column;gap:.35rem;font-weight:600;font-size:.875rem;">Дистрибутор
-      <select name="sd" id="fSaleD">
-        <option value="">Всички</option>
-        <?php foreach ($all_distributors as $d): ?>
-          <option value="<?= (int) $d['id'] ?>" <?= $f_sale_d === (int) $d['id'] ? 'selected' : '' ?>><?= h($d['name']) ?></option>
-        <?php endforeach; ?>
-      </select>
-    </label>
-    <label for="fSaleP" style="display:flex;flex-direction:column;gap:.35rem;font-weight:600;font-size:.875rem;">Плащане
-      <select name="sp" id="fSaleP">
-        <option value="">Всички</option>
-        <option value="unpaid" <?= $f_sale_p === 'unpaid' ? 'selected' : '' ?>>Неплатени</option>
-        <option value="paid" <?= $f_sale_p === 'paid' ? 'selected' : '' ?>>Платени</option>
-      </select>
-    </label>
-    <?php if ($f_items): ?>
-    <label for="fSaleV" style="display:flex;flex-direction:column;gap:.35rem;font-weight:600;font-size:.875rem;">Вариант
-      <select name="sv" id="fSaleV">
-        <option value="">Всички</option>
-        <?php foreach ($f_items as $it): ?>
-          <option value="<?= (int) $it['variant_id'] ?>" <?= $f_sale_v === $it['variant_id'] ? 'selected' : '' ?>><?= h($it['label']) ?></option>
-        <?php endforeach; ?>
-      </select>
-    </label>
-    <?php endif; ?>
-    <button type="submit" class="btn btn--outline">Филтрирай</button>
-    <?php if ($f_prod || $f_sale_d || $f_sale_p || $f_sale_v): ?><a href="/admin/distribution.php#sales" class="btn-link" style="min-height:44px;display:inline-flex;align-items:center;">Изчисти филтъра</a><?php endif; ?>
-  </form>
-
-  <?php if ($sales): ?>
-  <div class="admin-table-wrap" style="margin-top:1rem;">
-    <table class="admin-table">
-      <thead><tr>
-        <th scope="col" style="width:44px;"><input type="checkbox" class="bulk-all" data-bulk="sales" aria-label="Избери всички продажби" style="width:20px;height:20px;"></th>
-        <th scope="col">Дата</th><th scope="col">Дистрибутор</th><th scope="col">Продукт</th>
-        <th scope="col">Количество</th><th scope="col">Плащане</th><th scope="col"><span style="position:absolute;left:-9999px;">Действия</span></th>
-      </tr></thead>
-      <tbody>
-      <?php foreach ($sales as $s): $eid = 'edit-sale-' . (int) $s['id']; $cols = 7; ?>
-        <tr>
-          <td><input type="checkbox" class="bulk-cb" data-bulk="sales" value="<?= (int) $s['id'] ?>" data-on="<?= $s['payment_received'] ? '1' : '0' ?>"
-                     aria-label="Избери продажбата от <?= h(substr($s['sale_date'], 0, 10)) ?>, <?= h($s['distributor_name']) ?>" style="width:20px;height:20px;"></td>
-          <td><?= h(dist_date_bg((string) $s['sale_date'])) ?></td>
-          <td><?= h($s['distributor_name']) ?></td>
-          <td><?= h($item_label($s)) ?></td>
-          <td><?= (int) $s['quantity'] ?></td>
-          <td>
-            <?php if ($s['payment_received']): ?>
-              <span class="badge badge--published">✓ Платено<?= $s['payment_received_on'] ? ' ' . h(date('d.m.Y', strtotime($s['payment_received_on']))) : '' ?></span>
-            <?php else: ?>
-              <span class="badge badge--draft">⏳ Неплатено</span>
-            <?php endif; ?>
-          </td>
-          <td><button type="button" class="btn-link" data-edit-toggle="<?= $eid ?>" aria-expanded="false" aria-controls="<?= $eid ?>">Поправи</button></td>
-        </tr>
-        <tr id="<?= $eid ?>" hidden>
-          <td colspan="<?= $cols ?>">
-            <form method="post" class="admin-form-grid" style="align-items:end;">
-              <?= $common() ?>
-              <input type="hidden" name="action" value="update_sale">
-              <input type="hidden" name="id" value="<?= (int) $s['id'] ?>">
-              <label for="<?= $eid ?>-q">Продадени (бр.)<input type="number" id="<?= $eid ?>-q" name="quantity" min="1" step="1" value="<?= (int) $s['quantity'] ?>" required></label>
-              <label for="<?= $eid ?>-d">Дата на продажба<input type="date" id="<?= $eid ?>-d" name="sale_date" value="<?= h(substr($s['sale_date'], 0, 10)) ?>" required></label>
-              <label class="admin-checkbox" style="flex-direction:row;min-height:44px;"><input type="checkbox" name="payment_received" value="1" <?= $s['payment_received'] ? 'checked' : '' ?>> Плащането е получено</label>
-              <label for="<?= $eid ?>-pd">Дата на плащане<input type="date" id="<?= $eid ?>-pd" name="payment_received_on" value="<?= h((string) ($s['payment_received_on'] ?? $today)) ?>"></label>
-              <label for="<?= $eid ?>-n">Бележка<input type="text" id="<?= $eid ?>-n" name="notes" maxlength="1000" value="<?= h((string) $s['notes']) ?>"></label>
-              <button type="submit" class="btn btn--primary">Запази</button>
-            </form>
-            <form method="post" style="margin:.75rem 0 0;" data-confirm="Изтриване на продажбата от <?= h(dist_date_bg((string) $s['sale_date'])) ?> (<?= (int) $s['quantity'] ?> бр., <?= h($s['distributor_name']) ?>)?<?= $s['payment_received'] ? ' Записът за полученото плащане също ще бъде изтрит.' : '' ?> Бройките отново ще се водят като непродадени при дистрибутора. Това не може да се върне." data-confirm-ok="Изтрий">
-              <?= $common() ?>
-              <input type="hidden" name="action" value="delete_sale">
-              <input type="hidden" name="id" value="<?= (int) $s['id'] ?>">
-              <button type="submit" class="btn-link btn-link--danger" style="min-height:44px;" aria-label="Изтрий продажбата от <?= h(dist_date_bg((string) $s['sale_date'])) ?>, <?= h($s['distributor_name']) ?>">Изтрий</button>
-            </form>
+          <?php endif; ?>
           </td>
         </tr>
       <?php endforeach; ?>
@@ -1073,9 +974,10 @@ $flash_box = function (): void {
     <input type="hidden" name="paid" value="1">
   </form>
   <?php else: ?>
-    <p style="margin:1.25rem 0 0;color:#4b5563;"><?= ($f_prod || $f_sale_d || $f_sale_p || $f_sale_v) ? 'Няма продажби, които отговарят на филтъра.' : 'Още няма записани продажби.' ?></p>
+    <p style="margin:1rem 0 0;color:#4b5563;"><?= $rec_filtered ? 'Няма записи, които отговарят на филтъра.' : 'Още няма записи.' ?></p>
   <?php endif; ?>
 </section>
+</div>
 
 <!-- ── Distributors ───────────────────────────────────────────────────────── -->
 <section class="dist-panel" data-panel="distributors" id="panel-distributors" style="<?= $box ?>" aria-labelledby="h-distributors">
@@ -1201,11 +1103,14 @@ $flash_box = function (): void {
 <script>
 (function () {
   var tabKeys = <?= json_encode(array_keys(DIST_TABS)) ?>;
+  var aliases = <?= json_encode(DIST_TAB_ALIASES) ?>;   // old #allocations / #sales open „Записи“
+  function tabOf(hash) { return aliases[hash] || hash; }
   var tabs    = document.querySelectorAll('#distTabs [data-tab]');
   var panels  = document.querySelectorAll('.dist-panel');
   if (!tabs.length) return;
 
   function activate(key) {
+    key = tabOf(key);
     if (tabKeys.indexOf(key) === -1) key = tabKeys[0];
     tabs.forEach(function (t) {
       var on = t.dataset.tab === key;
@@ -1224,6 +1129,14 @@ $flash_box = function (): void {
     });
   });
   window.addEventListener('hashchange', function () { activate(location.hash.slice(1)); });
+  document.querySelectorAll('[data-goto-tab]').forEach(function (a) {
+    a.addEventListener('click', function (e) {
+      e.preventDefault();
+      history.replaceState(null, '', '#' + a.dataset.gotoTab);
+      activate(a.dataset.gotoTab);
+      document.getElementById('distTabs').scrollIntoView();
+    });
+  });
 
   // Inline "Поправи" rows
   document.querySelectorAll('[data-edit-toggle]').forEach(function (btn) {
@@ -1236,164 +1149,183 @@ $flash_box = function (): void {
     });
   });
 
-  // Samples / write-off form: the recipient is only for samples.
-  var multi = document.getElementById('multiForm');
-  if (multi) {
-    var mWrap = document.getElementById('multiRecipientWrap');
-    var mIn   = document.getElementById('multiRecipient');
-    var mBtn  = document.getElementById('multiSubmit');
-    var mNote = document.getElementById('multiNotesLabel');
-    var refreshMulti = function () {
-      var k = multi.querySelector('input[name=kind]:checked');
-      var isSample = !k || k.value === 'sample';
-      // style.display + required together: a hidden required field would block submit invisibly.
-      mWrap.style.display = isSample ? 'flex' : 'none';
-      mIn.required = isSample;
-      mBtn.textContent = isSample ? 'Запиши мострите' : 'Отпиши бройките';
-      mNote.innerHTML = isSample ? 'Бележка <span class="dist-hint">(по желание)</span>' : 'Причина <span class="dist-hint">(по желание, напр. „повредени при транспорт“)</span>';
-    };
-    multi.querySelectorAll('input[name=kind]').forEach(function (r) { r.addEventListener('change', refreshMulti); });
-    refreshMulti();
-  }
-
-  // ── Product lines (allocations, sales): a „Продукт“ dropdown + quantity per line ──
-  var itemData = <?= json_encode(array_map(fn($it) => ['label' => $it['label'], 'price' => $it['price'], 'available' => $it['available'], 'shop' => $it['shop']], $all_items), JSON_HEX_TAG | JSON_HEX_AMP | JSON_FORCE_OBJECT) ?>;
+  // ── „Записи“ form: the fields follow „Какво записвате?“ ────────────────────
+  var itemData = <?= json_encode(array_map(fn($it) => ['price' => $it['price'], 'available' => $it['available'], 'shop' => $it['shop']], $all_items), JSON_HEX_TAG | JSON_HEX_AMP | JSON_FORCE_OBJECT) ?>;
   var holdings = <?= json_encode($holdings, JSON_HEX_TAG | JSON_HEX_AMP | JSON_FORCE_OBJECT) ?>;
-  var lineCount = 1;
-  var lineHint = {};   // prefix => function(row) that fills the row's hint
+  var recForm  = document.getElementById('recForm');
+  if (recForm) (function () {
+    var byId      = function (id) { return document.getElementById(id); };
+    var linesWrap = recForm.querySelector('[data-rec-lines]');
+    var tpl       = byId('recLineTpl');
+    var distSel   = byId('recDist');
+    var hasDists  = distSel.options.length > 1;
+    var lineCount = 1;
+    // price: the line has a price box · shop: what the shop-stock box does (null = no box)
+    var KIND = {
+      personal:    { price: true,  shop: 'out', submit: 'Запиши продажбата' },
+      distributor: { price: true,  shop: 'out', submit: 'Запиши и направи протокол' },
+      dist_sale:   { price: false, shop: null,  submit: 'Запиши продажбата' },
+      online:      { price: false, shop: 'in',  submit: 'Запиши' },
+      gift:        { price: false, shop: 'out', submit: 'Запиши' }
+    };
+    function kind() { var r = recForm.querySelector('input[name=kind]:checked'); return r ? r.value : 'personal'; }
+    function rows() { return Array.prototype.slice.call(linesWrap.querySelectorAll('.rec-line')); }
+    // What the chosen distributor still holds — only for „Дистрибутор продаде“; null before one is chosen.
+    function held() { return kind() === 'dist_sale' && distSel.value ? (holdings[distSel.value] || {}) : null; }
+    // [hidden] + required move together: a hidden required field blocks the save with an error nobody sees.
+    function show(el, on) { if (el) el.hidden = !on; }
+    function need(el, on) { if (el) el.required = !!on; }
 
-  function lineRows(prefix) { return Array.prototype.slice.call(document.querySelectorAll('[data-lines="' + prefix + '"] .dist-line')); }
-  function addLine(prefix, itemKey, qty) {
-    var tpl  = document.querySelector('template[data-line-template="' + prefix + '"]');
-    var wrap = document.querySelector('[data-lines="' + prefix + '"]');
-    lineCount++;
-    var holder = document.createElement('div');
-    holder.innerHTML = tpl.innerHTML.replace(/__N__/g, String(lineCount));
-    var row = holder.firstElementChild;
-    wrap.appendChild(row);
-    wireLine(prefix, row);
-    if (itemKey) { row.querySelector('[data-line-item]').value = itemKey; refreshLine(prefix, row); }
-    if (qty) row.querySelector('[data-line-qty]').value = qty;
-    return row;
-  }
-  function refreshLine(prefix, row) {
-    var key   = row.querySelector('[data-line-item]').value;
-    var price = row.querySelector('[data-line-price]');
-    if (price && key && itemData[key] && price.dataset.touched !== '1') price.value = itemData[key].price;
-    if (lineHint[prefix]) lineHint[prefix](row);
-  }
-  function wireLine(prefix, row) {
-    row.querySelector('[data-line-item]').addEventListener('change', function () { refreshLine(prefix, row); });
-    var price = row.querySelector('[data-line-price]');
-    if (price) price.addEventListener('input', function () { price.dataset.touched = '1'; });
-    row.querySelector('[data-line-remove]').addEventListener('click', function () {
-      var rows = lineRows(prefix);
-      if (rows.length > 1) {
-        var i = rows.indexOf(row);
-        row.remove();
-        var next = lineRows(prefix)[Math.max(0, i - 1)];
-        next.querySelector('[data-line-item]').focus();
-      } else {
-        // The last line is cleared, not removed — the form always keeps one.
-        row.querySelector('[data-line-item]').value = '';
-        row.querySelector('[data-line-qty]').value = '';
-        if (price) { price.value = ''; price.dataset.touched = ''; }
-        refreshLine(prefix, row);
-      }
-    });
-    refreshLine(prefix, row);
-  }
-  document.querySelectorAll('[data-lines]').forEach(function (wrap) {
-    var prefix = wrap.dataset.lines;
-    lineRows(prefix).forEach(function (row) { wireLine(prefix, row); });
-  });
-  document.querySelectorAll('[data-line-add]').forEach(function (btn) {
-    btn.addEventListener('click', function () {
-      addLine(btn.dataset.lineAdd).querySelector('[data-line-item]').focus();
-    });
-  });
-
-  // Allocation form: fields follow the chosen recipient
-  var recipient = document.getElementById('allocRecipient');
-  var shopBox   = document.getElementById('allocShop');
-  var shopText  = document.getElementById('allocShopText');
-  var sampleW   = document.getElementById('allocSampleWrap');
-  var sampleIn  = document.getElementById('allocSample');
-  var distHint  = document.getElementById('allocDistHint');
-  var lastDest  = null;
-  function show(el, on) { if (el) el.style.display = on ? '' : 'none'; }
-  function allocDest() {
-    var dest = recipient ? recipient.value : 'online';
-    return ['online', 'personal', 'sample'].indexOf(dest) === -1 ? 'distributor' : dest;
-  }
-  lineHint.alloc = function (row) {
-    var key = row.querySelector('[data-line-item]').value, n = itemData[key];
-    row.querySelector('[data-line-hint]').textContent = n ? 'неразпределени ' + n.available + ' бр. · в магазина ' + n.shop + ' бр.' : '';
-    // Free samples have no price — the price box hides and stops being required.
-    var free = allocDest() === 'sample';
-    var pw = row.querySelector('[data-line-price-wrap]'), pi = row.querySelector('[data-line-price]');
-    show(pw, !free);
-    if (pi) pi.required = !free && key !== '';
-  };
-  function refreshAlloc() {
-    if (!recipient) return;
-    var dest = allocDest();
-    var isSample = dest === 'sample';
-    // style.display, not [hidden]: the admin CSS gives these labels display:flex,
-    // which would beat the hidden attribute. `required` moves with visibility —
-    // a hidden required field blocks submit with an error nobody can see.
-    show(sampleW, isSample);  sampleIn.required = isSample;
-    show(distHint, dest === 'distributor');
-    shopText.textContent = dest === 'online' ? 'Добави ги и към наличността в онлайн магазина' : 'Извади ги и от наличността в онлайн магазина';
-    // Ticked by default for every recipient; re-ticked when the recipient changes.
-    if (dest !== lastDest) { shopBox.checked = true; lastDest = dest; }
-    lineRows('alloc').forEach(function (row) { lineHint.alloc(row); });
-  }
-  if (recipient) {
-    recipient.addEventListener('change', refreshAlloc);
-    refreshAlloc();
-  }
-
-  // Sale form: only the products the chosen distributor still holds.
-  var saleDist = document.getElementById('saleDist');
-  var saleHeld = document.getElementById('saleHeld');
-  function heldNow() { return saleDist && saleDist.value ? (holdings[saleDist.value] || {}) : null; }
-  lineHint.sale = function (row) {
-    var held = heldNow(), sel = row.querySelector('[data-line-item]');
-    Array.prototype.forEach.call(sel.options, function (o) {
-      if (!o.value) return;
-      var n = held ? (held[o.value] || 0) : null;
-      o.hidden = o.disabled = held !== null && n <= 0 && o.value !== sel.value;
-      o.textContent = o.textContent.replace(/ \(има \d+\)$/, '') + (n ? ' (има ' + n + ')' : '');
-    });
-    var n = held && sel.value ? (held[sel.value] || 0) : null;
-    row.querySelector('[data-line-hint]').textContent = n === null ? '' : 'при дистрибутора: ' + n + ' непродадени';
-    var qty = row.querySelector('[data-line-qty]');
-    if (n !== null) qty.max = n; else qty.removeAttribute('max');
-  };
-  function refreshSale() {
-    var held = heldNow();
-    var count = held ? Object.keys(held).length : 0;
-    if (saleHeld) saleHeld.textContent = !held ? 'Изберете дистрибутор — в списъка с продукти остават само тези, които той има.'
-      : (count ? 'Дистрибуторът има непродадени бройки от ' + count + (count === 1 ? ' продукт.' : ' продукта.') : 'Този дистрибутор няма непродадени бройки — първо му дайте стока от „Разпределения“.');
-    lineRows('sale').forEach(function (row) { lineHint.sale(row); });
-  }
-  if (saleDist) {
-    saleDist.addEventListener('change', refreshSale);
-    refreshSale();
-    document.getElementById('saleUseAll').addEventListener('click', function () {
-      var held = heldNow();
-      if (!held) { saleDist.focus(); return; }
-      // One line per product they hold, each with everything they still have.
-      lineRows('sale').forEach(function (row, i) { if (i > 0) row.remove(); });
-      var keys = Object.keys(held), first = lineRows('sale')[0];
-      keys.forEach(function (key, i) {
-        if (i === 0) { first.querySelector('[data-line-item]').value = key; first.querySelector('[data-line-qty]').value = held[key]; lineHint.sale(first); }
-        else addLine('sale', key, held[key]);
+    // A distributor sale offers only what that distributor holds, with the count.
+    function filterOptions(row) {
+      var sale = kind() === 'dist_sale', h = held(), sel = row.querySelector('[data-line-item]');
+      Array.prototype.forEach.call(sel.options, function (o) {
+        if (!o.value) return;
+        if (o.dataset.label === undefined) o.dataset.label = o.textContent;
+        var n = h ? (h[o.value] || 0) : 0;
+        o.hidden = o.disabled = sale && n <= 0;
+        o.textContent = o.dataset.label + (sale && n > 0 ? ' (има ' + n + ')' : '');
       });
-      if (first) first.querySelector('[data-line-qty]').focus();
+      if (sel.selectedIndex > 0 && sel.options[sel.selectedIndex].disabled) sel.value = '';
+    }
+    // A row starts on the first product no other row has yet — one there are items of,
+    // if any. The quantity stays empty on purpose.
+    function preselect(row) {
+      var sel = row.querySelector('[data-line-item]');
+      if (sel.value) return;
+      var used = rows().filter(function (r) { return r !== row; }).map(function (r) { return r.querySelector('[data-line-item]').value; });
+      var opts = Array.prototype.filter.call(sel.options, function (o) { return o.value && !o.disabled; });
+      var free = opts.filter(function (o) { return used.indexOf(o.value) === -1; });
+      var inStock = free.filter(function (o) { var n = itemData[o.value]; return kind() === 'dist_sale' || (n && (n.available > 0 || n.shop > 0)); });
+      var pick = inStock[0] || free[0] || opts[0];
+      if (pick) sel.value = pick.value;
+    }
+    function refreshRow(row) {
+      var k = kind(), key = row.querySelector('[data-line-item]').value, n = itemData[key], h = held();
+      var price = row.querySelector('[data-line-price]'), qty = row.querySelector('[data-line-qty]');
+      // Hidden for the shop, the box still carries the product's price (the record keeps it).
+      if (n && price.dataset.touched !== '1') price.value = n.price;
+      need(price, KIND[k].price && key !== '');
+      var hint = row.querySelector('[data-line-hint]');
+      if (!n) hint.textContent = '';
+      else if (k === 'dist_sale') hint.textContent = h ? 'при дистрибутора: ' + (h[key] || 0) + ' непродадени' : '';
+      else hint.textContent = 'неразпределени: ' + n.available + ' бр. · в онлайн магазина: ' + n.shop + ' бр.';
+      if (k === 'dist_sale' && h && key) qty.max = h[key] || 0; else qty.removeAttribute('max');
+      total();
+    }
+    function total() {
+      var out = byId('recTotal');
+      if (!KIND[kind()].price) { out.textContent = ''; return; }
+      var sum = 0;
+      rows().forEach(function (r) {
+        if (!r.querySelector('[data-line-item]').value) return;
+        var q = parseInt(r.querySelector('[data-line-qty]').value, 10) || 0;
+        var p = parseFloat((r.querySelector('[data-line-price]').value || '').replace(/\s/g, '').replace(',', '.')) || 0;
+        sum += q * p;
+      });
+      out.innerHTML = sum > 0 ? 'Общо: <strong>' + sum.toLocaleString('bg-BG', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €</strong>' : '';
+    }
+    function wire(row) {
+      var sel = row.querySelector('[data-line-item]'), qty = row.querySelector('[data-line-qty]'), price = row.querySelector('[data-line-price]');
+      sel.addEventListener('change', function () { price.dataset.touched = ''; refreshRow(row); });
+      qty.addEventListener('input', total);
+      price.addEventListener('input', function () { price.dataset.touched = '1'; total(); });
+      row.querySelector('[data-line-remove]').addEventListener('click', function () {
+        var all = rows(), i = all.indexOf(row);
+        if (all.length > 1) {
+          row.remove();
+          rows()[Math.max(0, i - 1)].querySelector('[data-line-item]').focus();
+        } else {
+          // The last line is cleared, not removed — the form always keeps one.
+          sel.value = ''; qty.value = ''; price.value = ''; price.dataset.touched = '';
+          refreshRow(row); sel.focus();
+        }
+        total();
+      });
+    }
+    function addRow(key, q) {
+      lineCount++;
+      var holder = document.createElement('div');
+      holder.innerHTML = tpl.innerHTML.replace(/__N__/g, String(lineCount));
+      var row = holder.firstElementChild;
+      linesWrap.appendChild(row);
+      wire(row);
+      filterOptions(row);
+      if (key) row.querySelector('[data-line-item]').value = key; else preselect(row);
+      if (q) row.querySelector('[data-line-qty]').value = q;
+      refreshRow(row);
+      return row;
+    }
+    function resetRows() {
+      rows().forEach(function (r, i) { if (i > 0) r.remove(); });
+      var first = rows()[0], price = first.querySelector('[data-line-price]');
+      first.querySelector('[data-line-item]').value = '';
+      first.querySelector('[data-line-qty]').value = '';
+      price.value = ''; price.dataset.touched = '';
+      filterOptions(first); preselect(first); refreshRow(first);
+    }
+    function hintText() {
+      var k = kind(), el = byId('recHint'), isDist = k === 'distributor' || k === 'dist_sale';
+      var text = '';
+      if (hasDists && k === 'distributor') text = 'Ще се създаде приемо-предавателен протокол за подпис.';
+      if (hasDists && k === 'dist_sale') {
+        var h = held(), c = h ? Object.keys(h).length : 0;
+        text = !distSel.value ? 'Изберете дистрибутор — в списъка с продукти остават само тези, които той има.'
+          : c ? 'Дистрибуторът има непродадени бройки от ' + c + (c === 1 ? ' продукт.' : ' продукта.')
+          : 'Този дистрибутор няма непродадени бройки — първо запишете „Дадох на дистрибутор“.';
+      }
+      el.textContent = text;
+      show(el, text !== '');
+      show(byId('recNoDist'), isDist && !hasDists);
+    }
+    function applyKind(resetLines) {
+      var k = kind(), isDist = k === 'distributor' || k === 'dist_sale', gift = k === 'gift';
+      var sample = gift && recForm.querySelector('input[name=gift_type]:checked').value === 'sample';
+      show(byId('recDistWrap'), isDist && hasDists);  need(distSel, isDist && hasDists);
+      show(byId('recGiftWrap'), gift);
+      show(byId('recRecipientWrap'), sample);        need(byId('recRecipient'), sample);
+      show(byId('recPaidWrap'), k === 'dist_sale');
+      show(byId('recPaidOnWrap'), k === 'dist_sale' && byId('recPaid').checked);
+      show(byId('recFillAll'), k === 'dist_sale' && hasDists);
+      byId('recDateLabel').textContent = k === 'dist_sale' ? 'Дата на продажба' : 'Дата';
+      byId('recNotesLabel').textContent = gift && !sample ? 'Причина' : 'Бележка';
+      recForm.classList.toggle('rec-noprice', !KIND[k].price);
+      var shop = KIND[k].shop;
+      show(byId('recShopWrap'), shop !== null);  show(byId('recShopHint'), shop !== null);
+      byId('recShopText').textContent = shop === 'in' ? 'Добави ги и към наличността в онлайн магазина' : 'Извади ги от наличността в онлайн магазина';
+      byId('recShopHint').textContent = shop === 'in'
+        ? 'Махнете отметката, ако бройките вече са вписани в наличността на онлайн магазина.'
+        : 'Махнете отметката, ако бройките са взети от склада, а не от стоката за онлайн магазина.';
+      byId('recSubmit').textContent = KIND[k].submit;
+      hintText();
+      if (resetLines) { byId('recShop').checked = true; resetRows(); }
+      else rows().forEach(function (r) { filterOptions(r); refreshRow(r); });
+    }
+
+    rows().forEach(wire);
+    recForm.querySelectorAll('input[name=kind]').forEach(function (r) { r.addEventListener('change', function () { applyKind(true); }); });
+    recForm.querySelectorAll('input[name=gift_type]').forEach(function (r) { r.addEventListener('change', function () { applyKind(false); }); });
+    byId('recPaid').addEventListener('change', function () { show(byId('recPaidOnWrap'), byId('recPaid').checked); });
+    distSel.addEventListener('change', function () { hintText(); if (kind() === 'dist_sale') resetRows(); });
+    byId('recAddLine').addEventListener('click', function () { addRow().querySelector('[data-line-qty]').focus(); });
+    byId('recFillAll').addEventListener('click', function () {
+      var h = held();
+      if (!h) { distSel.focus(); return; }
+      // One line per product they hold, each with everything they still have.
+      var keys = Object.keys(h);
+      resetRows();
+      keys.forEach(function (key, i) {
+        if (i === 0) {
+          var first = rows()[0];
+          first.querySelector('[data-line-item]').value = key;
+          first.querySelector('[data-line-qty]').value = h[key];
+          refreshRow(first);
+        } else addRow(key, h[key]);
+      });
+      rows()[0].querySelector('[data-line-qty]').focus();
     });
-  }
+    applyKind(true);
+  })();
 
   // „Поправи наличността“: show what the shop has now for the chosen product.
   var stockItem = document.getElementById('stockItem');
@@ -1458,7 +1390,7 @@ $flash_box = function (): void {
 
   activate(location.hash.slice(1));
   // After saving or filtering, the page opens on its tab: show the tabs, not the top of the page.
-  if (tabKeys.indexOf(location.hash.slice(1)) !== -1) {
+  if (tabKeys.indexOf(tabOf(location.hash.slice(1))) !== -1) {
     // Instant and measured: the admin's smooth scrolling made scrollIntoView overshoot.
     // A save message, when there is one, sits just above the tabs — scroll to it.
     var flash = document.getElementById('distFlash');

@@ -1334,3 +1334,82 @@ function distribution_variant_has_records(PDO $pdo, int $variant_id): bool
         return false;
     }
 }
+
+/** The kinds of record the „Записи“ tab offers and lists. */
+const DISTRIBUTION_RECORD_KINDS = ['personal', 'distributor', 'dist_sale', 'online', 'gift'];
+
+/** The record kind of an allocation's destination (samples and write-offs are both „gift“). */
+function distribution_record_kind(string $destination): string
+{
+    return in_array($destination, DISTRIBUTION_FREE_DESTINATIONS, true) ? 'gift' : $destination;
+}
+
+/**
+ * Every hand-over and every distributor sale in one list, newest first — the
+ * „Всички записи“ list. Each row is the DB row plus:
+ *   source  'allocation' | 'sale'
+ *   kind    one of DISTRIBUTION_RECORD_KINDS
+ *   date    the record's date (allocated_on / sale_date)
+ *   distributor_name, product_name, variant_label
+ *
+ * Filters (all optional): product_id, variant_id, kind, distributor_id,
+ * unpaid (only distributor sales still waiting for payment).
+ *
+ * @param array{product_id?:int, variant_id?:int, kind?:string, distributor_id?:int, unpaid?:bool} $f
+ * @return list<array<string,mixed>>
+ */
+function distribution_records(PDO $pdo, array $f = []): array
+{
+    $kind   = in_array($f['kind'] ?? '', DISTRIBUTION_RECORD_KINDS, true) ? $f['kind'] : '';
+    $pid    = (int) ($f['product_id'] ?? 0);
+    $vid    = (int) ($f['variant_id'] ?? 0);
+    $did    = (int) ($f['distributor_id'] ?? 0);
+    $unpaid = !empty($f['unpaid']);
+    $names  = 'p.name_bg AS product_name, pv.label_bg AS variant_label';
+    $join   = 'JOIN products p ON p.id = %1$s.product_id LEFT JOIN product_variants pv ON pv.id = %1$s.variant_id';
+    $rows   = [];
+
+    // Hand-overs — none when only distributor sales are asked for.
+    if ($kind !== 'dist_sale' && !$unpaid) {
+        $where = ['1 = 1']; $params = [];
+        if ($pid) { $where[] = 'a.product_id = ?'; $params[] = $pid; }
+        if ($vid) { $where[] = 'a.variant_id = ?'; $params[] = $vid; }
+        if ($did) { $where[] = 'a.distributor_id = ?'; $params[] = $did; }
+        if ($kind === 'gift') {
+            $where[] = "a.destination IN ('sample', 'writeoff')";
+        } elseif ($kind !== '') {
+            $where[] = 'a.destination = ?'; $params[] = $kind;
+        }
+        $stmt = $pdo->prepare(
+            "SELECT a.*, d.name AS distributor_name, $names FROM distribution_allocations a
+               LEFT JOIN distribution_distributors d ON d.id = a.distributor_id " . sprintf($join, 'a')
+            . ' WHERE ' . implode(' AND ', $where)
+        );
+        $stmt->execute($params);
+        foreach ($stmt->fetchAll() as $r) {
+            $rows[] = $r + ['source' => 'allocation', 'kind' => distribution_record_kind((string) $r['destination']), 'date' => substr((string) $r['allocated_on'], 0, 10)];
+        }
+    }
+
+    // Distributor sales.
+    if ($kind === '' || $kind === 'dist_sale') {
+        $where = ['1 = 1']; $params = [];
+        if ($pid) { $where[] = 's.product_id = ?'; $params[] = $pid; }
+        if ($vid) { $where[] = 's.variant_id = ?'; $params[] = $vid; }
+        if ($did) { $where[] = 's.distributor_id = ?'; $params[] = $did; }
+        if ($unpaid) $where[] = 's.payment_received = 0';
+        $stmt = $pdo->prepare(
+            "SELECT s.*, d.name AS distributor_name, $names FROM distribution_sales s
+               JOIN distribution_distributors d ON d.id = s.distributor_id " . sprintf($join, 's')
+            . ' WHERE ' . implode(' AND ', $where)
+        );
+        $stmt->execute($params);
+        foreach ($stmt->fetchAll() as $r) {
+            $rows[] = $r + ['source' => 'sale', 'kind' => 'dist_sale', 'date' => substr((string) $r['sale_date'], 0, 10)];
+        }
+    }
+
+    // Newest date first; on the same day, the one entered last first.
+    usort($rows, fn($a, $b) => [$b['date'], (string) $b['created_at'], (int) $b['id']] <=> [$a['date'], (string) $a['created_at'], (int) $a['id']]);
+    return $rows;
+}

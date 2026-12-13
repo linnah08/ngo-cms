@@ -198,17 +198,22 @@ final class DistributionHttpTest extends TestCase
         // No page-wide product picker: each tab's form has its own „Продукт“ dropdown,
         // and each tab's list its own product filter.
         $this->assertStringNotContainsString('id="distProduct"', $body);
-        foreach (['batchItem', 'stockItem', 'allocLine1Item', 'saleLine1Item'] as $id) {
+        foreach (['batchItem', 'stockItem', 'recLine1Item'] as $id) {
             $this->assertStringContainsString('id="' . $id . '"', $body, $id);
         }
-        foreach (['fBatchP', 'fAllocP', 'fSaleProd', 'fDistP'] as $id) {
+        foreach (['fBatchP', 'fRecP', 'fDistP'] as $id) {
             $this->assertStringContainsString('id="' . $id . '"', $body, $id);
         }
         $this->assertMatchesRegularExpression('/<option value="' . self::$productId . '_0">Календар тест( \(неактивен\))?<\/option>/u', $body);
         $this->assertGreaterThan(strpos($body, 'id="distTabs"'), strpos($body, 'id="batchItem"'), 'the dropdown is inside the tab');
-        foreach (['Партиди', 'Разпределения', 'Продажби', 'Дистрибутори'] as $tab) {
-            $this->assertStringContainsString($tab, $body);
+        foreach (['Партиди', 'Записи', 'Дистрибутори'] as $tab) {
+            $this->assertStringContainsString('data-tab="', $body);
+            $this->assertMatchesRegularExpression('~data-tab="[a-z]+"[^>]*>' . $tab . '</a>~u', $body, $tab);
         }
+        $this->assertStringNotContainsString('>Разпределения</a>', $body, 'one „Записи“ tab instead of two');
+        // „Какво записвате?“ opens on an in-person sale.
+        $this->assertMatchesRegularExpression('~id="recKind-personal" value="personal" checked~', $body);
+        foreach (['personal', 'distributor', 'dist_sale', 'online', 'gift'] as $k) $this->assertStringContainsString('id="recKind-' . $k . '"', $body);
         $this->assertStringNotContainsString('Fatal error', $body);
         $this->assertStringNotContainsString('Warning:', $body);
     }
@@ -235,10 +240,10 @@ final class DistributionHttpTest extends TestCase
         $this->assertStringContainsString('ЕИК / Булстат — той се отпечатва', $body);
 
         [, , $loc] = $this->req('/admin/distribution.php', $base + [
-            'action' => 'allocate', 'recipient' => (string) $did, 'allocated_on' => '2026-05-02',
+            'action' => 'record', 'kind' => 'distributor', 'distributor_id' => $did, 'date' => '2026-05-02',
             'line_item' => [$pid . '_0'], 'line_qty' => ['15'], 'line_price' => ['9,50'],
         ]);
-        $this->assertStringEndsWith('#allocations', $loc);
+        $this->assertStringEndsWith('#records', $loc);
         $a = $pdo->prepare('SELECT * FROM distribution_allocations WHERE product_id = ? AND destination = ?');
         $a->execute([$pid, 'distributor']);
         $alloc = $a->fetch();
@@ -254,22 +259,25 @@ final class DistributionHttpTest extends TestCase
         $this->assertSame(404, $code);
 
         // Over-allocating is refused and nothing is written.
-        $this->req('/admin/distribution.php', $base + ['action' => 'allocate', 'recipient' => 'personal', 'allocated_on' => '2026-05-02', 'line_item' => [$pid . '_0'], 'line_qty' => ['26'], 'line_price' => ['9']]);
+        $this->req('/admin/distribution.php', $base + ['action' => 'record', 'kind' => 'personal', 'date' => '2026-05-02', 'line_item' => [$pid . '_0'], 'line_qty' => ['26'], 'line_price' => ['9']]);
         [, $body] = $this->req('/admin/distribution.php?product=' . $pid);
         $this->assertStringContainsString('Няма толкова неразпределени бройки', $body);
 
         foreach ([3, 4] as $q) {
-            $this->req('/admin/distribution.php', $base + ['action' => 'record_sale', 'distributor_id' => $did, 'sale_date' => '2026-05-10', 'line_item' => [$pid . '_0'], 'line_qty' => [(string) $q]]);
+            $this->req('/admin/distribution.php', $base + ['action' => 'record', 'kind' => 'dist_sale', 'distributor_id' => $did, 'date' => '2026-05-10', 'line_item' => [$pid . '_0'], 'line_qty' => [(string) $q]]);
         }
         $ids = $pdo->query("SELECT id FROM distribution_sales WHERE distributor_id = $did ORDER BY id")->fetchAll(PDO::FETCH_COLUMN);
         $this->assertCount(2, $ids);
 
         // Filtered view narrows the list.
-        [, $body] = $this->req('/admin/distribution.php?product=' . $pid . '&sp=paid');
-        $this->assertStringContainsString('Няма продажби, които отговарят на филтъра', $body);
+        [, $body] = $this->req('/admin/distribution.php?fp=' . $pid . '&rk=gift');
+        $this->assertStringContainsString('Няма записи, които отговарят на филтъра', $body);
+        [, $body] = $this->req('/admin/distribution.php?fp=' . $pid . '&ru=1');
+        $this->assertSame(2, substr_count($body, 'value="update_sale"'), 'only the two unpaid sales');
+        $this->assertStringNotContainsString('value="update_allocation"', $body, 'no hand-overs when only unpaid sales are asked for');
 
-        [, , $loc] = $this->req('/admin/distribution.php', $base + ['action' => 'sales_paid', 'paid' => '1', 'ids' => $ids, 'sp' => 'unpaid']);
-        $this->assertStringContainsString('sp=unpaid', $loc, 'filters survive the bulk action');
+        [, , $loc] = $this->req('/admin/distribution.php', $base + ['action' => 'sales_paid', 'paid' => '1', 'ids' => $ids, 'ru' => '1']);
+        $this->assertStringContainsString('ru=1', $loc, 'filters survive the bulk action');
         $paid = (int) $pdo->query("SELECT SUM(payment_received) FROM distribution_sales WHERE distributor_id = $did")->fetchColumn();
         $this->assertSame(2, $paid);
 
@@ -281,13 +289,13 @@ final class DistributionHttpTest extends TestCase
         $this->assertStringContainsString('value="delete_batch"', $body);
 
         [, , $loc] = $this->req('/admin/distribution.php', $base + ['action' => 'delete_allocation', 'id' => (int) $alloc['id']]);
-        $this->assertStringEndsWith('#allocations', $loc);
+        $this->assertStringEndsWith('#records', $loc);
         [, $body] = $this->req('/admin/distribution.php?product=' . $pid);
         $this->assertStringContainsString('Първо изтрийте или намалете продажбите', $body, '7 sold blocks deleting the hand-over');
 
         foreach ($ids as $sid) {
             [, , $loc] = $this->req('/admin/distribution.php', $base + ['action' => 'delete_sale', 'id' => (int) $sid]);
-            $this->assertStringEndsWith('#sales', $loc);
+            $this->assertStringEndsWith('#records', $loc);
         }
         $this->assertSame(0, (int) $pdo->query("SELECT COUNT(*) FROM distribution_sales WHERE distributor_id = $did")->fetchColumn());
 
@@ -340,29 +348,29 @@ final class DistributionHttpTest extends TestCase
 
         [, $body] = $this->req('/admin/distribution.php?product=' . $pid);
         $this->assertStringContainsString('Наличност — всички продукти', $body);
-        $this->assertStringContainsString('name="qty[' . $pid . '_0]"', $body);
+        $this->assertStringNotContainsString('id="multiForm"', $body, '„Подарих или отписах“ in „Записи“ replaces the form under the table');
 
         $count = fn(string $dest) => (int) $pdo->query("SELECT COALESCE(SUM(quantity), 0) FROM distribution_allocations WHERE product_id = $pid AND destination = '$dest'")->fetchColumn();
         $samples = $count('sample');
 
         // No recipient: refused, visibly, nothing written.
         [$code, , $loc] = $this->req('/admin/distribution.php', $base + [
-            'action' => 'give_out_many', 'kind' => 'sample', 'allocated_on' => '2026-06-02', 'qty' => [$pid . '_0' => '1'],
+            'action' => 'record', 'kind' => 'gift', 'gift_type' => 'sample', 'date' => '2026-06-02', 'line_item' => [$pid . '_0'], 'line_qty' => ['1'],
         ]);
         $this->assertSame(302, $code);
-        $this->assertStringEndsWith('#stock-all', $loc);
+        $this->assertStringEndsWith('#records', $loc);
         [, $body] = $this->req('/admin/distribution.php?product=' . $pid);
         $this->assertStringContainsString('на кого са дадени', $body);
         $this->assertSame($samples, $count('sample'));
 
         $this->req('/admin/distribution.php', $base + [
-            'action' => 'give_out_many', 'kind' => 'sample', 'sample_recipient' => 'Партньор тест',
-            'allocated_on' => '2026-06-02', 'qty' => [$pid . '_0' => '2', '999999999_0' => ''],
+            'action' => 'record', 'kind' => 'gift', 'gift_type' => 'sample', 'sample_recipient' => 'Партньор тест',
+            'date' => '2026-06-02', 'line_item' => [$pid . '_0', '999999999_0'], 'line_qty' => ['2', ''],
         ]);
         $this->assertSame($samples + 2, $count('sample'));
 
         $this->req('/admin/distribution.php', $base + [
-            'action' => 'give_out_many', 'kind' => 'writeoff', 'allocated_on' => '2026-06-02', 'qty' => [$pid . '_0' => '1'],
+            'action' => 'record', 'kind' => 'gift', 'gift_type' => 'writeoff', 'date' => '2026-06-02', 'line_item' => [$pid . '_0'], 'line_qty' => ['1'],
         ]);
         $this->assertSame(1, $count('writeoff'));
         [, $body] = $this->req('/admin/distribution.php?product=' . $pid);
@@ -371,7 +379,7 @@ final class DistributionHttpTest extends TestCase
 
         // Junk quantities are refused.
         $this->req('/admin/distribution.php', $base + [
-            'action' => 'give_out_many', 'kind' => 'writeoff', 'allocated_on' => '2026-06-02', 'qty' => [$pid . '_0' => 'две'],
+            'action' => 'record', 'kind' => 'gift', 'gift_type' => 'writeoff', 'date' => '2026-06-02', 'line_item' => [$pid . '_0'], 'line_qty' => ['две'],
         ]);
         $this->assertSame(1, $count('writeoff'));
     }
@@ -413,10 +421,10 @@ final class DistributionHttpTest extends TestCase
 
             // All four to one distributor in one save: one protocol for the lot.
             [, , $loc] = $this->req('/admin/distribution.php', $base + [
-                'action' => 'allocate', 'recipient' => (string) $did, 'allocated_on' => '2026-07-02',
+                'action' => 'record', 'kind' => 'distributor', 'distributor_id' => $did, 'date' => '2026-07-02',
                 'line_item' => [$keys[0], $keys[1], $keys[2], $keys[3], ''], 'line_qty' => ['4', '5', '6', '3', ''], 'line_price' => ['6', '7', '8', '8', ''],
             ]);
-            $this->assertStringEndsWith('#allocations', $loc);
+            $this->assertStringEndsWith('#records', $loc);
             $rows = $pdo->query("SELECT product_id, quantity, unit_price_eur, protocol_number FROM distribution_allocations WHERE distributor_id = $did ORDER BY product_id, variant_id")->fetchAll();
             $this->assertSame([4, 5, 6, 3], array_map(fn($r) => (int) $r['quantity'], $rows));
             $this->assertSame([6.0, 7.0, 8.0, 8.0], array_map(fn($r) => (float) $r['unit_price_eur'], $rows), 'each line keeps its own price');
@@ -425,16 +433,27 @@ final class DistributionHttpTest extends TestCase
 
             // A quantity on a line with no product is refused, not silently dropped.
             $this->req('/admin/distribution.php', $base + [
-                'action' => 'allocate', 'recipient' => 'personal', 'allocated_on' => '2026-07-02',
+                'action' => 'record', 'kind' => 'personal', 'date' => '2026-07-02',
                 'line_item' => [''], 'line_qty' => ['2'], 'line_price' => ['6'],
             ]);
             [, $body] = $this->req('/admin/distribution.php');
             $this->assertStringContainsString('не е избран продукт', $body);
 
+            // A distributor choice without a distributor: refused visibly, and the form opens on that choice again.
+            $this->req('/admin/distribution.php', $base + [
+                'action' => 'record', 'kind' => 'dist_sale', 'date' => '2026-07-02', 'line_item' => [$keys[0]], 'line_qty' => ['1'],
+            ]);
+            [, $failed] = $this->req('/admin/distribution.php');
+            $this->assertStringContainsString('Моля изберете дистрибутор.', $failed);
+            $this->assertMatchesRegularExpression('~id="recKind-dist_sale" value="dist_sale" checked~', $failed);
+            $this->assertDoesNotMatchRegularExpression('~id="recKind-personal" value="personal" checked~', $failed);
+            [, $again] = $this->req('/admin/distribution.php');
+            $this->assertMatchesRegularExpression('~id="recKind-personal" value="personal" checked~', $again, 'only once: next time it opens on „Продадох лично“');
+
             // The sale form knows what the distributor holds, and sells several products at once.
             $this->assertStringContainsString('"' . $keys[0] . '":4', $body, 'holdings for the sale form');
             $this->req('/admin/distribution.php', $base + [
-                'action' => 'record_sale', 'distributor_id' => $did, 'sale_date' => '2026-07-10',
+                'action' => 'record', 'kind' => 'dist_sale', 'distributor_id' => $did, 'date' => '2026-07-10',
                 'line_item' => [$keys[0], $keys[1], $keys[3]], 'line_qty' => ['4', '', '2'],
             ]);
             $sold = $pdo->query("SELECT product_id, SUM(quantity) FROM distribution_sales WHERE distributor_id = $did GROUP BY product_id ORDER BY product_id")->fetchAll(PDO::FETCH_KEY_PAIR);
@@ -442,7 +461,7 @@ final class DistributionHttpTest extends TestCase
 
             // Too many of one: refused visibly, nothing written.
             $this->req('/admin/distribution.php', $base + [
-                'action' => 'record_sale', 'distributor_id' => $did, 'sale_date' => '2026-07-11',
+                'action' => 'record', 'kind' => 'dist_sale', 'distributor_id' => $did, 'date' => '2026-07-11',
                 'line_item' => [$keys[1], $keys[2]], 'line_qty' => ['1', '9'],
             ]);
             [, $body] = $this->req('/admin/distribution.php');
@@ -451,7 +470,7 @@ final class DistributionHttpTest extends TestCase
             $this->assertSame(2, (int) $pdo->query("SELECT COUNT(*) FROM distribution_sales WHERE distributor_id = $did")->fetchColumn());
 
             // Lists show every product; a tab's filter narrows only its list.
-            [, $body] = $this->req('/admin/distribution.php?fp=' . $pids[1] . '#allocations');
+            [, $body] = $this->req('/admin/distribution.php?fp=' . $pids[1] . '#records');
             $this->assertStringContainsString('Книга две тест', $body);
 
             // Distributors filter.

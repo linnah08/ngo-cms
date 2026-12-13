@@ -876,4 +876,38 @@ final class DistributionTest extends TestCase
         $this->assertSame(2, distribution_available(self::$pdo, $pid, null));
         $this->assertFalse(distribution_delete_batch(self::$pdo, $b2)['ok'], 'already gone');
     }
+    public function testRecordsListsHandOversAndDistributorSalesTogether(): void
+    {
+        $pid = $this->product();
+        $did = $this->distributor('Записи тест');
+        $this->batch($pid, 30);
+        $this->assertTrue($this->alloc($pid, 'personal', 2, ['date' => '2026-03-01'])['ok']);
+        $this->assertTrue($this->alloc($pid, 'distributor', 10, ['distributor' => $did, 'date' => '2026-03-02'])['ok']);
+        $this->assertTrue($this->alloc($pid, 'sample', 1, ['recipient' => 'Училище', 'date' => '2026-03-03'])['ok']);
+        $this->assertTrue($this->alloc($pid, 'writeoff', 1, ['date' => '2026-03-03'])['ok']);
+        $s = distribution_record_sales_items(self::$pdo, $did, $this->lines($pid, [0 => 4]), '2026-03-05', false);
+        $this->assertTrue($s['ok'], $s['error'] ?? '');
+        $s = distribution_record_sales_items(self::$pdo, $did, $this->lines($pid, [0 => 1]), '2026-03-04', true, '2026-03-04');
+        $this->assertTrue($s['ok'], $s['error'] ?? '');
+
+        $all = distribution_records(self::$pdo, ['product_id' => $pid]);
+        $this->assertSame(
+            ['dist_sale', 'dist_sale', 'gift', 'gift', 'distributor', 'personal'],
+            array_column($all, 'kind'),
+            'newest first; on the same day the one entered last first'
+        );
+        $this->assertSame(['2026-03-05', '2026-03-04'], array_slice(array_column($all, 'date'), 0, 2));
+        $this->assertSame('Записи тест', $all[0]['distributor_name']);
+        $this->assertSame('sale', $all[0]['source']);
+        $this->assertSame('allocation', $all[5]['source']);
+
+        $kinds = fn(array $f) => array_column(distribution_records(self::$pdo, $f + ['product_id' => $pid]), 'kind');
+        $this->assertSame(['personal'], $kinds(['kind' => 'personal']));
+        $this->assertSame(['gift', 'gift'], $kinds(['kind' => 'gift']), 'samples and write-offs together');
+        $this->assertSame(['dist_sale', 'dist_sale'], $kinds(['kind' => 'dist_sale']));
+        $this->assertSame(['dist_sale', 'dist_sale', 'distributor'], $kinds(['distributor_id' => $did]), 'a distributor: hand-overs and sales');
+        $this->assertSame(['dist_sale'], $kinds(['unpaid' => true]), 'only sales still waiting for payment');
+        $this->assertSame(4, (int) distribution_records(self::$pdo, ['product_id' => $pid, 'unpaid' => true])[0]['quantity']);
+        $this->assertCount(6, $kinds(['kind' => 'nonsense']), 'an unknown kind filters nothing');
+    }
 }
