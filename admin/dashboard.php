@@ -4,6 +4,8 @@ require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/launch.php';   // also for a
 require_once $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/db.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/mailer.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/articles.php';
+require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/buffer.php';
+require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/settings.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/order_view.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/signer.php';   // also for a site that kept an older config.php
 admin_require_login();
@@ -172,11 +174,14 @@ for ($i = 0; $i <= 27; $i++) {
 }
 $calendar = array_fill_keys($cal_dates, []);
 
+$social_on    = module_enabled_with_needs('social');
 $articles_dir = ARTICLES_PATH . '/bg';
+$site_social  = [];   // articles' Buffer post ids live here: those posts are skipped in Buffer's list below
 if (is_dir($articles_dir)) {
     foreach (glob($articles_dir . '/*.json') as $file) {
         $a = load_json($file);
         if (!is_array($a)) continue;
+        $site_social[] = $a;
         $title = $a['title'] ?? basename($file, '.json');
         $slug  = $a['slug'] ?? '';
 
@@ -184,27 +189,77 @@ if (is_dir($articles_dir)) {
         if (article_is_scheduled($a, @filemtime($file) ?: null)) {
             $d = $a['date'];
             if (isset($calendar[$d])) {
-                $calendar[$d][] = ['ch' => 'web', 'title' => $title, 'time' => 'публикуване', 'slug' => $slug];
+                $calendar[$d][] = ['ch' => 'web', 'title' => $title, 'time' => 'публикуване', 'slug' => $slug, 'src' => 'site'];
             }
         }
 
         // The rest is social posts — not shown while „Социални мрежи“ is off (Admin → Модули).
-        if (!module_enabled_with_needs('social')) continue;
+        if (!$social_on) continue;
 
         // Scheduled and published social posts (rules + tests: article_social_calendar_entries()).
         foreach (article_social_calendar_entries($a, $tz) as $e) {
             if (isset($calendar[$e['date']])) {
-                $calendar[$e['date']][] = ['ch' => $e['ch'], 'title' => $title, 'time' => $e['time'], 'slug' => $slug];
+                $calendar[$e['date']][] = ['ch' => $e['ch'], 'title' => $title, 'time' => $e['time'], 'slug' => $slug, 'src' => 'site'];
             }
         }
     }
 }
 
+// Every other post in Buffer — made in Buffer itself, on any channel, scheduled or already sent.
+// Buffer's answer is kept for 10 minutes (logs/buffer-calendar-cache.json) so the page doesn't wait on it.
+$buffer_failed = false;
+$buffer_key    = $social_on ? setting_resolve('buffer_api_key', 'BUFFER_API_KEY') : '';
+$buffer_org    = $social_on ? setting_resolve('buffer_org_id', 'BUFFER_ORG_ID') : '';
+if ($buffer_key !== '' && $buffer_org !== '') {
+    foreach (glob(ARTICLES_PATH . '/en/*.json') ?: [] as $file) {
+        $a = load_json($file);
+        if (is_array($a)) $site_social[] = $a;
+    }
+    $utc       = new DateTimeZone('UTC');
+    $win_start = $cal_start->setTimezone($utc)->format('Y-m-d\TH:i:s\Z');
+    $win_end   = $cal_start->modify('+28 days')->setTimezone($utc)->format('Y-m-d\TH:i:s\Z');
+    try {
+        $buffer = buffer_cached_posts(
+            $_SERVER['DOCUMENT_ROOT'] . '/logs/buffer-calendar-cache.json',
+            hash('sha256', $buffer_org . '|' . $win_start),
+            time(),
+            fn() => buffer_fetch_posts($buffer_org, $win_start, $win_end, fn(string $q) => buffer_graphql($buffer_key, $q))
+        );
+    } catch (Throwable $e) {
+        error_log('dashboard buffer calendar: ' . $e->getMessage());
+        $buffer = ['ok' => false, 'nodes' => []];
+    }
+    $buffer_failed = empty($buffer['ok']);
+    foreach (buffer_calendar_entries($buffer['nodes'] ?? [], buffer_article_post_ids($site_social), $tz) as $e) {
+        if (!isset($calendar[$e['date']])) continue;
+        $calendar[$e['date']][] = [
+            'ch' => $e['ch'], 'title' => $e['text'] !== '' ? $e['text'] : '(без текст)', 'time' => $e['time'], 'slug' => '',
+            'src' => 'buffer', 'channel' => $e['channel'], 'link' => $e['link'], 'sent' => $e['sent'],
+        ];
+    }
+}
+// Within a day: the site's publishing first, then by time.
+foreach ($calendar as &$day_events) {
+    usort($day_events, fn($x, $y) => [$x['ch'] !== 'web', $x['time']] <=> [$y['ch'] !== 'web', $y['time']]);
+}
+unset($day_events);
+
 // ── Locale helpers ────────────────────────────────────────────────────────────
 $bg_days_short   = ['', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Нд'];
 $bg_months_short = ['', 'яну', 'фев', 'мар', 'апр', 'май', 'юни', 'юли', 'авг', 'сеп', 'окт', 'ное', 'дек'];
 
-$ch_labels = ['web' => 'Сайт', 'fb' => 'FB', 'ig' => 'IG', 'igs' => 'IGS', 'li' => 'LI'];
+$ch_labels = ['web' => 'Сайт', 'fb' => 'FB', 'ig' => 'IG', 'igs' => 'IGS', 'li' => 'LI',
+              'twitter' => 'X', 'threads' => 'TH', 'bluesky' => 'BS', 'mastodon' => 'MA', 'tiktok' => 'TT',
+              'youtube' => 'YT', 'pinterest' => 'PI', 'googlebusiness' => 'GB', 'startpage' => 'SP',
+              'substack' => 'SS', 'whatsapp' => 'WA'];
+// Full names, for the popup and for screen readers.
+$ch_names = ['web' => 'Сайт', 'fb' => 'Facebook', 'ig' => 'Instagram', 'igs' => 'Instagram Story', 'li' => 'LinkedIn',
+             'twitter' => 'X', 'threads' => 'Threads', 'bluesky' => 'Bluesky', 'mastodon' => 'Mastodon', 'tiktok' => 'TikTok',
+             'youtube' => 'YouTube', 'pinterest' => 'Pinterest', 'googlebusiness' => 'Google Business', 'startpage' => 'Start Page',
+             'substack' => 'Substack', 'whatsapp' => 'WhatsApp'];
+$ch_other_color = 'background:#eceff1;color:#37474f;';
+// Small globe on entries made from the site; entries made in Buffer have none.
+$site_icon = '<svg aria-hidden="true" focusable="false" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" style="margin-right:3px;flex:0 0 auto;"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15 15 0 0 1 0 20M12 2a15 15 0 0 0 0 20"/></svg>';
 $ch_colors = [
     'web' => 'background:#e4f0f5;color:#0387A5;',
     'fb'  => 'background:#e8f0fe;color:#1877f2;',
@@ -575,21 +630,41 @@ if (admin_is_admin()):
     <div style="background:<?= $is_today ? '#f0f9fc' : 'var(--off-white)' ?>;border:1px solid <?= $is_today ? 'var(--teal)' : 'var(--border)' ?>;border-radius:6px;padding:.4rem .35rem;min-height:58px;display:flex;flex-direction:column;gap:.2rem;">
       <div style="font-size:.68rem;font-weight:700;color:<?= $is_today ? 'var(--teal)' : 'var(--text-muted)' ?>;margin-bottom:.1rem;"><?= $day_num ?><?= $is_today ? ' ●' : '' ?></div>
       <div style="display:flex;flex-wrap:wrap;gap:2px;">
-        <?php foreach ($events as $ev): ?>
-        <button
+        <?php foreach ($events as $ev):
+          $from_site = ($ev['src'] ?? 'site') === 'site';
+          $ch_name   = $ch_names[$ev['ch']] ?? $ev['ch'];
+        ?>
+        <button type="button"
           onclick="dashPopShow(this)"
+          aria-label="<?= h($ch_name . ($from_site ? ', от сайта' : ', от Buffer') . ', ' . $ev['time'] . ': ' . $ev['title']) ?>"
           data-ch="<?= h($ev['ch']) ?>"
+          data-ch-name="<?= h($ch_name) ?>"
+          data-src="<?= $from_site ? 'site' : 'buffer' ?>"
           data-title="<?= h($ev['title']) ?>"
           data-time="<?= h($ev['time']) ?>"
           data-slug="<?= h($ev['slug']) ?>"
-          style="<?= $ch_colors[$ev['ch']] ?? '' ?>display:inline-flex;align-items:center;padding:2px 5px;border-radius:3px;font-size:.62rem;font-weight:700;cursor:pointer;border:none;font-family:inherit;line-height:1.4;"
+          data-channel="<?= h($ev['channel'] ?? '') ?>"
+          data-link="<?= h($ev['link'] ?? '') ?>"
+          data-sent="<?= !empty($ev['sent']) ? '1' : '' ?>"
+          style="<?= $ch_colors[$ev['ch']] ?? $ch_other_color ?>display:inline-flex;align-items:center;padding:2px 5px;border-radius:3px;font-size:.62rem;font-weight:700;cursor:pointer;border:none;font-family:inherit;line-height:1.4;"
           onmouseover="this.style.opacity='.75'" onmouseout="this.style.opacity='1'"
-        ><?= h($ch_labels[$ev['ch']] ?? $ev['ch']) ?></button>
+        ><?= $from_site ? $site_icon : '' ?><?= h($ch_labels[$ev['ch']] ?? strtoupper(substr($ev['ch'], 0, 2))) ?></button>
         <?php endforeach; ?>
       </div>
     </div>
     <?php endforeach; ?>
   </div>
+  <?php if ($buffer_key !== '' && $buffer_org !== ''): ?>
+  <p style="display:flex;align-items:center;gap:.3rem;flex-wrap:wrap;font-size:.72rem;color:var(--text-muted);margin:.6rem 0 0;">
+    <span style="display:inline-flex;align-items:center;color:#0387A5;"><?= $site_icon ?></span>
+    направено от сайта · без иконка — направено направо в Buffer
+  </p>
+  <?php endif; ?>
+  <?php if ($buffer_failed): ?>
+  <p role="status" style="font-size:.78rem;color:#8a4b00;background:#fff4e5;border:1px solid #f0c48a;border-radius:6px;padding:.45rem .65rem;margin:.6rem 0 0;">
+    <span aria-hidden="true">⚠</span> Публикациите, направени направо в Buffer, не можаха да се заредят. Тук се виждат само тези от сайта. Ще опитаме отново след 2 минути.
+  </p>
+  <?php endif; ?>
 </div>
 
 <!-- Popup overlay (transparent, closes popup on click outside) -->
@@ -603,7 +678,8 @@ if (admin_is_admin()):
           style="position:absolute;top:0;right:0;min-width:44px;min-height:44px;background:none;border:none;cursor:pointer;font-size:.9rem;color:var(--text-muted);line-height:1;padding:0;"><span aria-hidden="true">✕</span></button>
   <div id="dashPopCh"    style="display:inline-block;padding:2px 8px;border-radius:3px;font-size:.7rem;font-weight:700;margin-bottom:.5rem;"></div>
   <div id="dashPopTitle" style="font-weight:700;color:var(--text);margin-bottom:.3rem;font-size:.85rem;line-height:1.35;"></div>
-  <div id="dashPopTime"  style="color:var(--text-muted);font-size:.75rem;margin-bottom:.55rem;"></div>
+  <div id="dashPopTime"  style="color:var(--text-muted);font-size:.75rem;margin-bottom:.3rem;"></div>
+  <div id="dashPopSrc"   style="color:var(--text-muted);font-size:.72rem;margin-bottom:.55rem;"></div>
   <a id="dashPopLink" href="#"
      style="font-size:.75rem;color:var(--teal);font-weight:600;text-decoration:none;">Редактирай статията →</a>
 </div>
@@ -625,16 +701,32 @@ if (admin_is_admin()):
     var time  = btn.dataset.time;
     var slug  = btn.dataset.slug;
 
+    var fromSite = btn.dataset.src !== 'buffer';
+    var channel  = btn.dataset.channel || '';
+
     var chEl = document.getElementById('dashPopCh');
-    chEl.textContent = chLabel[ch] || ch;
+    chEl.textContent = (btn.dataset.chName || chLabel[ch] || ch) + (channel ? ' · ' + channel : '');
     chEl.setAttribute('style',
-      (chStyle[ch] || '') +
+      (chStyle[ch] || 'background:#eceff1;color:#37474f;') +
       'display:inline-block;padding:2px 8px;border-radius:3px;font-size:.7rem;font-weight:700;margin-bottom:.5rem;'
     );
     document.getElementById('dashPopTitle').textContent = title;
-    document.getElementById('dashPopTime').textContent  = '🕐 ' + time;
-    document.getElementById('dashPopLink').href =
-      '/admin/article-edit.php?slug=' + encodeURIComponent(slug);
+    document.getElementById('dashPopTime').textContent  = '🕐 ' + time + (btn.dataset.sent ? ' · публикувано' : '');
+    document.getElementById('dashPopSrc').textContent   = fromSite ? 'Направено от сайта' : 'Направено направо в Buffer';
+
+    var link = document.getElementById('dashPopLink');
+    if (fromSite) {
+      link.href = '/admin/article-edit.php?slug=' + encodeURIComponent(slug);
+      link.textContent = 'Редактирай статията →';
+      link.removeAttribute('target');
+      link.removeAttribute('rel');
+    } else {
+      var live = btn.dataset.sent && btn.dataset.link;
+      link.href = live ? btn.dataset.link : 'https://publish.buffer.com/calendar';
+      link.textContent = live ? 'Виж публикацията →' : 'Отвори в Buffer →';
+      link.target = '_blank';
+      link.rel = 'noopener';
+    }
 
     var rect = btn.getBoundingClientRect();
     var pop  = document.getElementById('dashPop');

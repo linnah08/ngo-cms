@@ -351,7 +351,10 @@ final class ModulesGatingTest extends TestCase
         $this->assertStringContainsString("\$social_on = module_enabled_with_needs('social');", $edit);
         $this->assertMatchesRegularExpression('/<\?php if \(\$social_on\): \?>\s*<button type="button" id="socialToggle"/', $edit);
         $this->assertMatchesRegularExpression('/<\?php if \(\$social_on\): \?>\s*<aside id="socialPanel"/', $edit);
-        $this->assertStringContainsString("if (!module_enabled_with_needs('social')) continue;", self::src('admin/dashboard.php'), 'calendar');
+        $dash = self::src('admin/dashboard.php');
+        $this->assertStringContainsString("\$social_on    = module_enabled_with_needs('social');", $dash, 'calendar');
+        $this->assertStringContainsString('if (!$social_on) continue;', $dash, 'calendar: site posts');
+        $this->assertStringContainsString("\$buffer_key    = \$social_on ? setting_resolve(", $dash, 'calendar: Buffer posts');
         $this->assertMatchesRegularExpression("/module_enabled_with_needs\('social'\)\): \?>\s*<!-- ── Buffer/u", self::src('admin/payment.php'));
     }
 
