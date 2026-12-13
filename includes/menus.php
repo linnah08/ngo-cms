@@ -173,6 +173,20 @@ function path_en_to_bg(string $path): string
 }
 
 /**
+ * Where the language switcher sends a visitor: the page's own address in
+ * $target ('bg' or 'en'). A page whose address differs per language (an article
+ * with its own English address, a project, a campaign) passes that address in
+ * $alternates — the same ['bg' => path, 'en' => path] it gives the hreflang
+ * links. Any other page is mapped by its address, as before.
+ */
+function lang_switch_href(string $path, string $target, array $alternates = []): string
+{
+    $alt = $alternates[$target] ?? null;
+    if (is_string($alt) && str_starts_with($alt, '/') && !str_starts_with($alt, '//')) return $alt;
+    return $target === 'en' ? path_bg_to_en($path) : path_en_to_bg($path);
+}
+
+/**
  * The EN address for a BG menu address — the same rule as the language switcher
  * (path_bg_to_en): site paths the map knows are mapped, any other site path gets
  * /en in front, with any ?query or #anchor kept. External links, mailto:/tel:

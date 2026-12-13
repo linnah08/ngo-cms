@@ -17,10 +17,6 @@ $current_path = url_request_path($_SERVER['REQUEST_URI'] ?? '/');
 // BG ↔ EN page addresses — one map, shared with the menu editor.
 require_once __DIR__ . '/../includes/menus.php';
 
-function _switch_lang(string $path, string $current_lang): string {
-    return $current_lang === 'bg' ? path_bg_to_en($path) : path_en_to_bg($path);
-}
-
 $_menus    = load_json(CONTENT_PATH . '/menus.json');
 // Links to a draft or a missing page, or to a switched-off module (Admin → Модули),
 // are left out (keys kept for the on-page editor).
@@ -38,8 +34,9 @@ $cart_label = match (true) {
 };
 
 // Language switcher target URLs (shared by the in-nav and mobile switchers)
-$bg_href = $lang === 'bg' ? $current_path : _switch_lang($current_path, 'en');
-$en_href = $lang === 'en' ? $current_path : _switch_lang($current_path, 'bg');
+// — an article's own other-language address when the page set one ($seo_alternates).
+$bg_href = $lang === 'bg' ? $current_path : lang_switch_href($current_path, 'bg', $seo_alternates ?? []);
+$en_href = $lang === 'en' ? $current_path : lang_switch_href($current_path, 'en', $seo_alternates ?? []);
 ?>
 <!DOCTYPE html>
 <html lang="<?= $lang === 'bg' ? 'bg' : 'en' ?>">

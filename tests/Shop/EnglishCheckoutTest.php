@@ -263,7 +263,7 @@ final class EnglishCheckoutTest extends TestCase
         start_session();
         $_SESSION['cart'] = [['product_id' => 1, 'quantity' => 2]];
         $page_title = 'Shop';
-        global $_path_map_bg_to_en; // header.php's _switch_lang() reads it as a global
+        global $_path_map_bg_to_en; // lang_switch_href() reads it as a global
         ob_start();
         require self::root() . '/templates/header.php';
         $html = (string) ob_get_clean();
@@ -281,7 +281,7 @@ final class EnglishCheckoutTest extends TestCase
         start_session();
         $_SESSION['cart'] = [['product_id' => 1, 'quantity' => 1]];
         $page_title = 'Магазин';
-        global $_path_map_bg_to_en; // header.php's _switch_lang() reads it as a global
+        global $_path_map_bg_to_en; // lang_switch_href() reads it as a global
         ob_start();
         require self::root() . '/templates/header.php';
         $html = (string) ob_get_clean();
@@ -294,14 +294,14 @@ final class EnglishCheckoutTest extends TestCase
     {
         $_SERVER['REQUEST_URI'] = '/checkout/';
         $page_title = 'x';
-        global $_path_map_bg_to_en; // header.php's _switch_lang() reads it as a global
+        global $_path_map_bg_to_en; // lang_switch_href() reads it as a global
         ob_start();
         require self::root() . '/templates/header.php';
         ob_end_clean();
-        $this->assertSame('/en/checkout/', _switch_lang('/checkout/', 'bg'));
-        $this->assertSame('/en/cart/', _switch_lang('/cart/', 'bg'));
-        $this->assertSame('/checkout/confirmation/', _switch_lang('/en/checkout/confirmation/', 'en'));
-        $this->assertSame('/cart/', _switch_lang('/en/cart/', 'en'));
+        $this->assertSame('/en/checkout/', lang_switch_href('/checkout/', 'en'));
+        $this->assertSame('/en/cart/', lang_switch_href('/cart/', 'en'));
+        $this->assertSame('/checkout/confirmation/', lang_switch_href('/en/checkout/confirmation/', 'bg'));
+        $this->assertSame('/cart/', lang_switch_href('/en/cart/', 'bg'));
     }
 
     #[RunInSeparateProcess]

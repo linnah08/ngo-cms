@@ -234,12 +234,12 @@ final class EnglishDonationTest extends TestCase
     {
         $_SERVER['REQUEST_URI'] = '/donation/confirmation/';
         $page_title = 'x';
-        global $_path_map_bg_to_en; // header.php's _switch_lang() reads it as a global
+        global $_path_map_bg_to_en; // lang_switch_href() reads it as a global
         ob_start();
         require self::root() . '/templates/header.php';
         ob_end_clean();
-        $this->assertSame('/en/donation/confirmation/', _switch_lang('/donation/confirmation/', 'bg'));
-        $this->assertSame('/donation/confirmation/', _switch_lang('/en/donation/confirmation/', 'en'));
+        $this->assertSame('/en/donation/confirmation/', lang_switch_href('/donation/confirmation/', 'en'));
+        $this->assertSame('/donation/confirmation/', lang_switch_href('/en/donation/confirmation/', 'bg'));
     }
 
     // ── rendered: the English form with errors ───────────────────────────────
