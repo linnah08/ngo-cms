@@ -255,7 +255,7 @@ function monthly_report_csv(array $sites, bool $by_site): string
     }
     $header = ['Дата', 'Номер на поръчка', 'Вид', 'Статус на плащане', 'Сума (EUR)', 'Име на клиент'];
     if ($by_site) $header[] = 'Сайт';
-    fputcsv($buf, $header, ',', '"', '');
+    csv_row($buf, $header);
 
     $any = false;
     foreach ($sites as $site => $rows) {
@@ -266,25 +266,25 @@ function monthly_report_csv(array $sites, bool $by_site): string
                 csv_text($r['number']),
                 csv_text($r['label']),
                 csv_text($r['status']),
-                number_format((float) $r['amount'], 2, '.', ''),
+                csv_amount((float) $r['amount']),
                 csv_text($r['customer']),
             ];
             if ($by_site) $line[] = csv_text((string) $site);
-            fputcsv($buf, $line, ',', '"', '');
+            csv_row($buf, $line);
         }
     }
 
     // Totals: money actually received (paid rows), per site and overall.
     if ($any) {
-        fputcsv($buf, [], ',', '"', '');
+        csv_row($buf, []);
         $all = [];
         foreach ($sites as $site => $rows) {
             $all = array_merge($all, $rows);
             if ($by_site) {
-                fputcsv($buf, ['', '', csv_text("Общо платено — $site"), '', number_format(monthly_report_paid_total($rows), 2, '.', ''), ''], ',', '"', '');
+                csv_row($buf, ['', '', csv_text("Общо платено — $site"), '', csv_amount(monthly_report_paid_total($rows)), '']);
             }
         }
-        fputcsv($buf, ['', '', 'Общо платено', '', number_format(monthly_report_paid_total($all), 2, '.', ''), ''], ',', '"', '');
+        csv_row($buf, ['', '', 'Общо платено', '', csv_amount(monthly_report_paid_total($all)), '']);
     }
 
     rewind($buf);

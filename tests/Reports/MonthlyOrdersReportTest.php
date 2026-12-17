@@ -19,7 +19,7 @@ final class MonthlyOrdersReportTest extends TestCase
     private function findRows(string $csv, string $order_number): array
     {
         $rows_csv = ltrim($csv, "\xEF\xBB\xBF");
-        $all_rows = array_map(fn($l) => str_getcsv($l, ',', '"', ''), array_filter(explode("\n", trim($rows_csv))));
+        $all_rows = array_map(fn($l) => str_getcsv($l, ';', '"', ''), array_filter(explode("\n", trim($rows_csv))));
         array_shift($all_rows); // header
         return array_values(array_filter($all_rows, fn($r) => isset($r[1]) && $r[1] === $order_number));
     }
@@ -106,6 +106,26 @@ final class MonthlyOrdersReportTest extends TestCase
         $this->assertStringContainsString('Сума (EUR)', $lines[0]);
     }
 
+    /**
+     * Bulgarian Numbers/Excel split columns on ';' (the comma is the decimal
+     * mark there); a comma-separated report opened as one squashed column.
+     */
+    public function testUsesSemicolonsAndDecimalCommasForBulgarianSpreadsheets(): void
+    {
+        $this->insertOrder([
+            'order_number' => 'TEST-SEP-001',
+            'payment_status' => 'paid',
+            'total_eur' => 220.00,
+            'created_at' => '2026-04-17 10:00:00',
+        ]);
+        $csv   = generate_monthly_orders_csv(2026, 4);
+        $lines = explode("\n", trim(ltrim($csv, "\xEF\xBB\xBF")));
+        $this->assertStringStartsWith('Дата;"Номер на поръчка";Вид;', $lines[0]);
+        $row = $this->findRow($csv, 'TEST-SEP-001');
+        $this->assertNotNull($row);
+        $this->assertSame('220,00', $row[self::COL_AMOUNT]);
+    }
+
     public function testACustomerNameCannotRunAsASpreadsheetFormula(): void
     {
         $number = 'T-CSV-' . substr(uniqid(), -8);
@@ -117,7 +137,7 @@ final class MonthlyOrdersReportTest extends TestCase
         $row = $this->findRow(generate_monthly_orders_csv(2026, 4), $number);
         $this->assertNotNull($row);
         $this->assertSame('\'=HYPERLINK("http://evil.test","Click")', $row[5]);
-        $this->assertSame('15.00', $row[self::COL_AMOUNT], 'amounts stay numbers');
+        $this->assertSame('15,00', $row[self::COL_AMOUNT], 'amounts stay numbers');
     }
 
     public function testIncludesPaidOrder(): void
@@ -218,8 +238,8 @@ final class MonthlyOrdersReportTest extends TestCase
         $rows = $this->findRows(generate_monthly_orders_csv(2026, 4), 'TEST-MIX-001');
         $this->assertCount(2, $rows, 'Mixed order should split into two rows');
         $by_type = array_column($rows, self::COL_AMOUNT, self::COL_TYPE);
-        $this->assertSame('45.00', $by_type['Покупка'] ?? null, 'Purchase row = products + shipping');
-        $this->assertSame('10.00', $by_type['Дарение'] ?? null, 'Donation row = donation amount');
+        $this->assertSame('45,00', $by_type['Покупка'] ?? null, 'Purchase row = products + shipping');
+        $this->assertSame('10,00', $by_type['Дарение'] ?? null, 'Donation row = donation amount');
     }
 
     public function testIssuedButUnpaidInvoiceMarked(): void
@@ -245,7 +265,7 @@ final class MonthlyOrdersReportTest extends TestCase
             'created_at' => '2026-04-16 10:00:00',
         ]);
         $csv = generate_monthly_orders_csv(2026, 4);
-        $this->assertStringContainsString('99.90', $csv);
+        $this->assertStringContainsString('99,90', $csv);
     }
 
     public function testStartsWithUtf8Bom(): void

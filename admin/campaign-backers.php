@@ -97,7 +97,7 @@ if (($_GET['export'] ?? '') === 'csv') {
     header('Content-Disposition: attachment; filename="campaign-backers-' . date('Ymd') . '.csv"');
     echo "\xEF\xBB\xBF"; // UTF-8 BOM for Excel
     $out = fopen('php://output', 'w');
-    fputcsv($out, ['Номер','Име','Email','Сума EUR','Статус','Награда','Адрес','Изпратена','Дата']);
+    csv_row($out, ['Номер','Име','Email','Сума EUR','Статус','Награда','Адрес','Изпратена','Дата']);
     foreach ($rows as $r) {
         $addr = $r['delivery_address'] ? json_decode($r['delivery_address'], true) : [];
         $addr_str = $addr
@@ -105,11 +105,11 @@ if (($_GET['export'] ?? '') === 'csv') {
                 $addr['address'] ?? '', $addr['city'] ?? '', $addr['postcode'] ?? '', $addr['phone'] ?? ''
               ]))
             : '';
-        fputcsv($out, [
+        csv_row($out, [
             $r['pledge_number'],
             csv_text($r['name']),
             csv_text($r['email']),
-            number_format($r['amount_eur'], 2, '.', ''),
+            csv_amount((float) $r['amount_eur']),
             $r['payment_status'],
             csv_text($r['reward_title'] ?? '—'),
             csv_text($addr_str),

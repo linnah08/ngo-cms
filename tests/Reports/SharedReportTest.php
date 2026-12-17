@@ -109,7 +109,7 @@ final class SharedReportTest extends TestCase
     /** @return list<array> parsed data rows of a CSV */
     private function csvRows(string $csv): array
     {
-        $lines = array_map(fn($l) => str_getcsv($l, ',', '"', ''), array_filter(explode("\n", trim(ltrim($csv, "\xEF\xBB\xBF")))));
+        $lines = array_map(fn($l) => str_getcsv($l, ';', '"', ''), array_filter(explode("\n", trim(ltrim($csv, "\xEF\xBB\xBF")))));
         return $lines;
     }
 
@@ -155,7 +155,7 @@ final class SharedReportTest extends TestCase
         $lines = $this->csvRows(generate_monthly_orders_csv(self::YEAR, self::MONTH));
         $total = array_values(array_filter($lines, fn($r) => ($r[2] ?? '') === 'Общо платено'));
         $this->assertCount(1, $total);
-        $this->assertSame('35.00', $total[0][4]);
+        $this->assertSame('35,00', $total[0][4]);
         $this->assertCount(6, $lines[0], 'a site on its own has no "Сайт" column');
     }
 
@@ -180,8 +180,8 @@ final class SharedReportTest extends TestCase
         $this->assertSame(monthly_report_site_name(), $by_number['HOME-1'][6]);
 
         $totals = array_column(array_filter($lines, fn($r) => str_starts_with($r[2] ?? '', 'Общо платено')), 4, 2);
-        $this->assertSame('34.00', $totals['Общо платено — ' . self::CLIENT]);
-        $this->assertSame('84.00', $totals['Общо платено']);
+        $this->assertSame('34,00', $totals['Общо платено — ' . self::CLIENT]);
+        $this->assertSame('84,00', $totals['Общо платено']);
 
         $parts = shared_report_parts(self::$pdo, self::YEAR, self::MONTH);
         $this->assertSame('iris', $parts[self::CLIENT]['rows'][1]['recipient'], 'the recipient travels, for a partner report');

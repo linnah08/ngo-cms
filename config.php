@@ -904,6 +904,21 @@ function csv_text(?string $val): string {
     return $val !== '' && strpbrk($val[0], "=+-@\t\r") !== false ? "'" . $val : $val;
 }
 
+/**
+ * One CSV row as Bulgarian spreadsheets expect it. With Bulgarian number settings
+ * (Excel, Numbers, Google Sheets) the decimal mark is a comma, so they split
+ * columns on semicolons; a comma-separated file opens with every row crammed
+ * into one column. Every CSV export writes its rows through this.
+ */
+function csv_row($handle, array $fields): void {
+    fputcsv($handle, $fields, ';', '"', '');
+}
+
+/** An amount for a CSV cell, with a decimal comma (220,00) so it reads as a number. */
+function csv_amount(float $amount): string {
+    return number_format($amount, 2, ',', '');
+}
+
 // Percent-encode a URL path so Cyrillic/special filenames load on all browsers.
 function asset_url(string $path): string {
     $encoded = implode('/', array_map('rawurlencode', explode('/', $path)));
