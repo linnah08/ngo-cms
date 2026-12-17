@@ -38,4 +38,18 @@ final class SpeedyPriceTest extends TestCase
         $this->expectException(RuntimeException::class);
         SpeedyCourier::priceEur(['amount' => 3.69, 'currency' => 'EUR']);
     }
+
+    /**
+     * Regression: quotes asked for pickup on a fixed day ("next Monday + 1 week").
+     * In December 2026 that was the 28th, a holiday: Speedy refused every quote
+     * for a week and checkout charged the flat rate instead.
+     */
+    public function testQuoteLetsSpeedyPickTheNextWorkingDay(): void
+    {
+        $service = SpeedyCourier::quoteService(505);
+
+        $this->assertSame([505], $service['serviceIds']);
+        $this->assertTrue($service['autoAdjustPickupDate']);
+        $this->assertArrayNotHasKey('pickupDate', $service);
+    }
 }

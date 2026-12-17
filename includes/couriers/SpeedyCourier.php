@@ -317,6 +317,19 @@ class SpeedyCourier
     }
 
     /**
+     * The service part of a price quote. Speedy picks the first day it collects
+     * parcels: a date we choose can be a holiday, and then it refuses to quote.
+     */
+    public static function quoteService(int $serviceId): array
+    {
+        return [
+            'serviceIds'           => [$serviceId],
+            'autoAdjustPickupDate' => true,
+            'saturdayDelivery'     => false,
+        ];
+    }
+
+    /**
      * Calculate shipping price.
      *
      * @param  array  $parcel {
@@ -357,11 +370,7 @@ class SpeedyCourier
                 'clientId' => $clientId,
             ],
             'recipient' => $recipient,
-            'service'   => [
-                'serviceIds'       => [$serviceId],
-                'pickupDate'       => date('Y-m-d', strtotime('next Monday +1 week')),
-                'saturdayDelivery' => false,
-            ],
+            'service'   => self::quoteService((int)$serviceId),
             'content'   => [
                 'parcelsCount' => (int)($parcel['pack_count'] ?? 1),
                 'totalWeight'  => (float)($parcel['weight'] ?? 1),
