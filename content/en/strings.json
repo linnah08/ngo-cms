@@ -513,6 +513,7 @@
   "cart.notice.finish": "Finish",
   "cart.notice.dismiss": "Dismiss this message",
   "donation.campaign.ended": "This campaign has ended — your donation will support the general work of the organisation.",
+  "donation.campaign.ended_pick": "This campaign has ended — please choose another one from the list below.",
   "donation.campaign.for": "You are donating to:",
   "donation.page.title_campaigns": "Support our campaigns",
   "donation.campaigns.legend": "What you are giving to",

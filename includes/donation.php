@@ -205,7 +205,12 @@ function donation_campaign_from_request(array $src, string $lang): array {
     if ($c !== null && campaign_is_open($c)) {
         return ['campaign' => $c, 'notice' => ''];
     }
-    $notice = t_or('donation.campaign.ended', 'Тази кампания вече е приключила — дарението ти ще отиде за общата дейност на организацията.', 'This campaign has ended — your donation will support the general work of the organisation.', $lang);
+    // While general donations are off and other campaigns are open, the form
+    // offers only those — so don't promise the money goes to general work.
+    $opts   = donation_form_options();
+    $notice = $opts['campaigns'] && !$opts['general']
+        ? t_or('donation.campaign.ended_pick', 'Тази кампания вече е приключила — избери друга от списъка по-долу.', 'This campaign has ended — please choose another one from the list below.', $lang)
+        : t_or('donation.campaign.ended', 'Тази кампания вече е приключила — дарението ти ще отиде за общата дейност на организацията.', 'This campaign has ended — your donation will support the general work of the organisation.', $lang);
     return ['campaign' => null, 'notice' => $notice];
 }
 

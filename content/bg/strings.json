@@ -513,6 +513,7 @@
   "cart.notice.finish": "Довършете",
   "cart.notice.dismiss": "Скрий съобщението",
   "donation.campaign.ended": "Тази кампания вече е приключила — дарението ти ще отиде за общата дейност на организацията.",
+  "donation.campaign.ended_pick": "Тази кампания вече е приключила — избери друга от списъка по-долу.",
   "donation.campaign.for": "Даряваш за:",
   "donation.page.title_campaigns": "Подкрепи нашите кампании",
   "donation.campaigns.legend": "За какво даряваш",

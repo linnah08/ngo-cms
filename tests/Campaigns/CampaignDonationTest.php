@@ -233,6 +233,19 @@ final class CampaignDonationTest extends TestCase
         });
     }
 
+    public function testEndedNoticeAsksForAnotherCampaignWhileGeneralIsOff(): void
+    {
+        $this->campaign('active');
+        $ended = $this->campaign('completed');
+        $this->general(false, function () use ($ended) {
+            $this->assertStringContainsString('избери друга от списъка', donation_campaign_from_request(['campaign' => $ended['slug']], 'bg')['notice']);
+            $this->assertStringContainsString('choose another one', donation_campaign_from_request(['campaign' => $ended['slug']], 'en')['notice']);
+        });
+        $this->general(true, function () use ($ended) {
+            $this->assertStringContainsString('общата дейност', donation_campaign_from_request(['campaign' => $ended['slug']], 'bg')['notice']);
+        });
+    }
+
     public function testAFormStillOpenInATabFromBeforeStillWorks(): void
     {
         $c = $this->campaign('active');
