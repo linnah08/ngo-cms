@@ -20,7 +20,13 @@ $lang  = get_lang();
 $pages = load_json(CONTENT_PATH . '/pages.json');
 $_dp   = donation_page_content($pages, $lang);
 
-$page_title       = $_dp['title'];
+// With a campaign open the form starts with the campaigns, and the page says so:
+// „Подкрепи нашите кампании“ (wording key donation.page.title_campaigns, reworded
+// on the page in Edit mode). Otherwise the page's own title.
+$_dp_campaigns    = donation_open_campaigns() !== [];
+$page_title       = $_dp_campaigns
+    ? t_or('donation.page.title_campaigns', 'Подкрепи нашите кампании', 'Support our campaigns', $lang)
+    : $_dp['title'];
 $page_description = t_or('donation.page.description', 'Направете дарение в подкрепа на {site}.',
     'Make a donation in support of {site}.', $lang, ['site' => $lang === 'en' ? SITE_NAME_EN : SITE_NAME_BG]);
 
@@ -29,12 +35,16 @@ require $_SERVER['DOCUMENT_ROOT'] . '/templates/header.php';
 
 <section class="section section--grey page-hero" style="padding-top:3rem;padding-bottom:1.5rem;">
   <div class="container" style="max-width:760px;">
+    <?php if ($_dp_campaigns): ?>
+    <h1 style="margin:0;"><?= te('donation.page.title_campaigns', 'Подкрепи нашите кампании', 'Support our campaigns', $lang) ?></h1>
+    <?php else: ?>
     <h1 data-cms-field="title"
         data-cms-section="donation"
         data-cms-type="text"
         data-cms-bg="<?= h($pages['donation']['title'] ?? '') ?>"
         data-cms-en="<?= h($pages['donation']['title_en'] ?? '') ?>"
         style="margin:0;"><?= h($_dp['title']) ?></h1>
+    <?php endif; ?>
     <div class="rich-text lead" style="margin-top:1rem;"
          data-cms-field="donation_text"
          data-cms-section="shop"

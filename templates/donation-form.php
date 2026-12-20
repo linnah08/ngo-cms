@@ -8,9 +8,13 @@
  * donation_path('form'); the reasons are shown inside the form (announced and
  * focused) and what they typed is filled back in.
  *
- * Normally one general donation: the money supports the organisation's work
- * as a whole. A site that lists more than one recipient in its own extensions
- * file, or has open campaigns, gets a choice (templates/donation-recipients.php).
+ * With open campaigns the form starts with them: the donor ticks one or more,
+ * an amount each (campaign_pick[], campaign_amount[<slug>]), and — unless
+ * Admin → Кампании turns general donations off — „Обща подкрепа“ (general_pick,
+ * amount, donation_recipient). One payment covers them all
+ * (donation_lines_from_post()). Without an open campaign it is one general
+ * donation; a site that lists more than one recipient in its own extensions
+ * file gets a choice of recipient (templates/donation-recipients.php).
  */
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/settings.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/payment/DSKBankPayment.php';
@@ -34,9 +38,53 @@ $_don      = donation_form_state();
 $_don_old  = $_don['old'];
 $_don_val  = static fn (string $f): string => h($_don_old[$f] ?? '');
 $_don_company = ($_don_old['donor_type'] ?? '') === 'company';
-// From a campaign's „Дари“ button (?campaign=<slug>) or picked in the list,
-// kept across a rejected submission: that campaign is ticked in the list.
-$_don_campaign = donation_campaign_from_request(['campaign' => $_GET['campaign'] ?? donation_campaign_slug_from_post($_don_old)], $lang);
+// From a campaign's „Дари“ button (?campaign=<slug>): that campaign is ticked
+// and its amount box focused. A campaign that has ended gets a notice instead.
+$_don_campaign = donation_campaign_from_request(['campaign' => $_GET['campaign'] ?? ''], $lang);
+
+// What the donor can give to (donation_form_options()): the open campaigns,
+// each ticked separately with its own amount, then — when Admin → Кампании
+// allows general donations — „Обща подкрепа“ with its own amount and, on a site
+// with several recipients, who gets it. Without an open campaign the form is
+// the one general donation it always was.
+$_don_opts      = donation_form_options();
+$_don_campaigns = $_don_opts['campaigns'];
+$_don_choices   = [];
+if ($_don_campaigns) {
+    // Ticked again after a rejected submission (an older form's single campaign too), else from the button.
+    $_don_ticked = (array) ($_don_old['campaign_pick'] ?? []);
+    if (!$_don_ticked && ($_legacy = donation_campaign_slug_from_post($_don_old)) !== '') $_don_ticked = [$_legacy];
+    $_don_from_button = !$_don['errors'] && $_don_campaign['campaign'] ? $_don_campaign['campaign']['slug'] : null;
+    if ($_don_from_button !== null) $_don_ticked = [$_don_from_button];
+    $_don_amounts = (array) ($_don_old['campaign_amount'] ?? []);
+    if (isset($_legacy) && $_legacy !== '' && !$_don_amounts) $_don_amounts[$_legacy] = $_don_old['amount'] ?? '';
+    foreach ($_don_campaigns as $_c) {
+        $_ex = campaign_excerpt($_c, $lang, 110);
+        $_don_choices[] = [
+            'key' => 'c-' . $_c['slug'], 'general' => false,
+            'pick_name' => 'campaign_pick[]', 'pick_value' => $_c['slug'],
+            'amount_name' => 'campaign_amount[' . $_c['slug'] . ']',
+            'ticked' => in_array($_c['slug'], $_don_ticked, true),
+            'focus'  => $_c['slug'] === $_don_from_button,
+            'amount' => is_scalar($_don_amounts[$_c['slug']] ?? null) ? (string) $_don_amounts[$_c['slug']] : '',
+            'title_html' => h(campaign_title($_c, $lang)), 'title_text' => campaign_title($_c, $lang),
+            'excerpt_html' => h($_ex), 'more_url' => campaign_path($_c, $lang),
+        ];
+    }
+    if ($_don_opts['general']) {
+        $_site = $lang === 'en' ? SITE_NAME_EN : SITE_NAME_BG;
+        $_don_choices[] = [
+            'key' => 'general', 'general' => true,
+            'pick_name' => 'general_pick', 'pick_value' => '1', 'amount_name' => 'amount',
+            'ticked' => !empty($_don_old['general_pick']), 'focus' => false,
+            'amount' => (string) ($_don_old['amount'] ?? ''),
+            'title_html' => te('donation.general.title', 'Обща подкрепа за организацията', 'General support for the organisation', $lang),
+            'title_text' => t_or('donation.general.title', 'Обща подкрепа за организацията', 'General support for the organisation', $lang),
+            'excerpt_html' => te('donation.general.hint', 'За цялата дейност на {site}, не за определена кампания.', 'For all the work of {site}, not one particular campaign.', $lang, ['site' => $_site]),
+            'more_url' => '',
+        ];
+    }
+}
 $_donation_pay_default = isset($_donation_pay_methods[$_don_old['payment_method'] ?? ''])
     ? $_don_old['payment_method']
     : array_key_first($_donation_pay_methods);
@@ -68,12 +116,9 @@ $_donation_pay_default = isset($_donation_pay_methods[$_don_old['payment_method'
   <script>document.getElementById('donationErrors').focus();</script>
   <?php endif; ?>
 
-  <?php
-  $_dr_campaigns = donation_open_campaigns();
-  $_dr_selected  = $_don_campaign['campaign'] ? 'campaign:' . $_don_campaign['campaign']['slug'] : ($_don_old['donation_recipient'] ?? null);
-  require $_SERVER['DOCUMENT_ROOT'] . '/templates/donation-recipients.php';
-  ?>
-
+  <?php if (!$_don_campaigns): /* No open campaign (or the module is off): one general donation, as always. */ ?>
+  <input type="hidden" name="general_pick" value="1">
+  <?php $_dr_selected = $_don_old['donation_recipient'] ?? null; require $_SERVER['DOCUMENT_ROOT'] . '/templates/donation-recipients.php'; ?>
   <div class="form-group">
     <label for="donAmount" style="font-weight:600;font-size:.875rem;">
       <?= te('donation.amount', 'Сума', 'Amount', $lang) ?> (€) *
@@ -86,6 +131,86 @@ $_donation_pay_default = isset($_donation_pay_methods[$_don_old['payment_method'
       <span aria-hidden="true" style="position:absolute;right:.85rem;top:50%;transform:translateY(-50%);font-weight:600;color:var(--text-muted);pointer-events:none;">€</span>
     </div>
   </div>
+  <?php else: /* Campaigns first: tick one or more, an amount each; then (if allowed) general support. */ ?>
+  <fieldset id="donChoices" style="border:none;padding:0;margin:0 0 1.5rem;min-width:0;">
+    <legend style="font-weight:700;font-size:1rem;display:block;margin-bottom:.25rem;padding:0;">
+      <?= te('donation.campaigns.legend', 'За какво даряваш', 'What you are giving to', $lang) ?>
+    </legend>
+    <p style="margin:0 0 .75rem;font-size:.85rem;color:var(--text-muted);">
+      <?= te('donation.campaigns.hint', 'Можеш да избереш няколко кампании — всяка със своя сума. Плащаш веднъж.', 'You can pick several campaigns, each with its own amount. You pay once.', $lang) ?>
+    </p>
+    <div style="display:grid;gap:.6rem;">
+    <?php foreach ($_don_choices as $_ch):
+        $_ch_id  = 'donC-' . $_ch['key'];
+        $_ch_box = $_ch_id . '-amount'; ?>
+      <div style="border:2px solid var(--border);border-radius:var(--radius);padding:.75rem .85rem;">
+        <label for="<?= h($_ch_id) ?>" style="display:flex;gap:.65rem;align-items:flex-start;cursor:pointer;min-height:44px;text-transform:none;letter-spacing:normal;font-weight:400;">
+          <input type="checkbox" id="<?= h($_ch_id) ?>" name="<?= h($_ch['pick_name']) ?>" value="<?= h($_ch['pick_value']) ?>"
+                 data-don-pick aria-controls="<?= h($_ch_box) ?>" <?= $_ch['ticked'] ? 'checked' : '' ?>
+                 style="flex:none;width:1.3rem;height:1.3rem;margin:.1rem 0 0;accent-color:var(--teal);">
+          <span style="min-width:0;">
+            <strong style="display:block;font-size:.95rem;"><?= $_ch['title_html'] ?></strong>
+            <?php if ($_ch['excerpt_html'] !== ''): ?>
+            <span style="display:block;font-size:.85rem;color:var(--text-muted);margin-top:.15rem;"><?= $_ch['excerpt_html'] ?></span>
+            <?php endif; ?>
+          </span>
+        </label>
+        <?php if ($_ch['more_url'] !== ''): ?>
+        <p style="margin:.25rem 0 0 1.95rem;font-size:.85rem;">
+          <a href="<?= h($_ch['more_url']) ?>" target="_blank" rel="noopener" style="display:inline-block;padding:.6rem 0;"><?= te('donation.recipient_more', 'Научете повече', 'Learn more', $lang) ?><span style="position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;"> — <?= h($_ch['title_text']) ?> (<?= h(t_or('donation.new_tab', 'отваря се в нов прозорец', 'opens in a new tab', $lang)) ?>)</span></a>
+        </p>
+        <?php endif; ?>
+        <div id="<?= h($_ch_box) ?>" data-don-box style="margin:.5rem 0 0 1.95rem;">
+          <label for="<?= h($_ch_id . '-sum') ?>" style="display:block;font-weight:600;font-size:.85rem;margin-bottom:.25rem;">
+            <?= $_ch['general'] ? te('donation.amount', 'Сума', 'Amount', $lang) : te('donation.campaigns.amount', 'Сума за тази кампания', 'Amount for this campaign', $lang) ?> (€)
+          </label>
+          <div style="position:relative;max-width:14rem;">
+            <input type="number" id="<?= h($_ch_id . '-sum') ?>" name="<?= h($_ch['amount_name']) ?>" min="1" max="50000" step="1" inputmode="numeric"
+                   value="<?= h($_ch['amount']) ?>" data-don-sum <?= $_ch['focus'] ? 'autofocus' : '' ?>
+                   placeholder="<?= h(t_or('donation.amount_ph', 'напр. 20', 'e.g. 20')) ?>"
+                   style="width:100%;box-sizing:border-box;padding-right:2.5rem;min-height:44px;">
+            <span aria-hidden="true" style="position:absolute;right:.85rem;top:50%;transform:translateY(-50%);font-weight:600;color:var(--text-muted);pointer-events:none;">€</span>
+          </div>
+          <?php if ($_ch['general']): ?>
+          <div style="margin-top:.75rem;">
+            <?php $_dr_selected = $_don_old['donation_recipient'] ?? null; require $_SERVER['DOCUMENT_ROOT'] . '/templates/donation-recipients.php'; ?>
+          </div>
+          <?php endif; ?>
+        </div>
+      </div>
+    <?php endforeach; ?>
+    </div>
+    <p id="donTotal" role="status" aria-live="polite" data-tpl="<?= h(t_or('donation.total', 'Общо: {total} €', 'Total: {total} €', $lang)) ?>"
+       style="margin:.75rem 0 0;font-weight:700;font-size:1rem;min-height:1.5em;"></p>
+  </fieldset>
+  <script>
+  (function () {
+      var form  = document.getElementById('donationForm');
+      var picks = form.querySelectorAll('[data-don-pick]');
+      var out   = document.getElementById('donTotal');
+      var fmt   = new Intl.NumberFormat(<?= json_encode($lang === 'en' ? 'en-GB' : 'bg-BG') ?>, { maximumFractionDigits: 2 });
+      function sync(e) {
+          var total = 0;
+          picks.forEach(function (cb) {
+              var box = document.getElementById(cb.getAttribute('aria-controls'));
+              var sum = box.querySelector('[data-don-sum]');
+              // An unticked choice is hidden and left out of the form (its amount is not sent or checked).
+              box.style.display = cb.checked ? '' : 'none';
+              box.querySelectorAll('input').forEach(function (i) { i.disabled = !cb.checked; });
+              sum.required = cb.checked;
+              var v = parseFloat(sum.value);
+              if (cb.checked && v > 0) total += v;
+              if (e && e.target === cb && cb.checked) sum.focus();
+          });
+          out.textContent = total > 0 ? out.getAttribute('data-tpl').replace('{total}', fmt.format(total)) : '';
+      }
+      form.addEventListener('change', sync);
+      form.addEventListener('input', sync);
+      sync();
+  })();
+  </script>
+  <?php endif; ?>
+
   <div class="form-group">
     <label for="donName" style="font-weight:600;font-size:.875rem;">
       <?= te('donation.name', 'Вашите имена', 'Your name', $lang) ?> *

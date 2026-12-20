@@ -433,6 +433,12 @@ function donation_recipients_certified_elsewhere(): array
     return $out;
 }
 
+/** The site's recipient keys, the default one included — for an admin choice of recipient. */
+function donation_recipient_keys(): array
+{
+    return array_keys(donation_recipients());
+}
+
 /** Do donors choose a recipient? Only when the site lists more than one. */
 function donation_recipients_choosable(): bool
 {

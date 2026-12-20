@@ -28,17 +28,18 @@ if (!csrf_verify()) {
     exit;
 }
 
-$amount    = (float) ($_POST['amount']            ?? 0);
-$name      = trim($_POST['donor_name']           ?? '');
-$email     = trim($_POST['donor_email']          ?? '');
-$message   = trim($_POST['donation_message']     ?? '');
-$recipient = donation_recipient_clean($_POST['donation_recipient'] ?? null);   // only asked when the site has several
-// A campaign picked in the recipient list ("campaign:<slug>", also what its
-// „Дари“ button preselects): the donation fills that campaign's progress bar
-// and goes to the organisation itself.
-$campaign_pick = donation_campaign_from_request(['campaign' => donation_campaign_slug_from_post($_POST)], $order_lang);
-$campaign_id   = $campaign_pick['campaign'] ? (int) $campaign_pick['campaign']['id'] : null;
-if ($campaign_id !== null) $recipient = donation_recipient_default();
+$name      = trim((string) ($_POST['donor_name']       ?? ''));
+$email     = trim((string) ($_POST['donor_email']      ?? ''));
+$message   = trim((string) ($_POST['donation_message'] ?? ''));
+// What the donor gives to: each ticked campaign with its own amount (the line
+// carries the campaign and the campaign's recipient, so the money fills that
+// campaign's progress bar), and/or a general donation to the recipient picked
+// (donation_recipient_clean(); only asked when the site has several). One
+// payment, one order, one 'recipient' line per choice.
+$picked      = donation_lines_from_post($_POST, $order_lang);
+$lines       = $picked['lines'];
+$amount      = $picked['total'];
+$campaign_id = donation_lines_campaign_id($lines);   // only when the whole donation is for one campaign
 $donor_type = in_array($_POST['donor_type'] ?? '', ['individual', 'company'], true)
     ? $_POST['donor_type']
     : 'individual';
@@ -72,7 +73,7 @@ if ($donor_type === 'company') {
     ];
 }
 
-$errors = donation_validate($amount, $name, $email, $donor_type, $company, $eik, $order_lang, $vat);
+$errors = array_merge($picked['errors'], donation_validate($amount, $name, $email, $donor_type, $company, $eik, $order_lang, $vat, false));
 if ($errors) {
     donation_form_fail($errors, $_POST);
     header('Location: ' . $form_url);
@@ -91,9 +92,7 @@ $consents = newsletter_donation_consent($_POST);
 $pdo          = get_pdo();
 $order_number = generate_order_number();
 
-$items_json = json_encode([
-    ['type' => 'donation', 'amount_eur' => $amount, 'recipient' => $recipient]
-], JSON_UNESCAPED_UNICODE);
+$items_json = json_encode($lines, JSON_UNESCAPED_UNICODE);
 
 $pdo->prepare("
     INSERT INTO orders

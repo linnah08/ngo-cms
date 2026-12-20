@@ -35,7 +35,6 @@ function notify_order_paid(array $order, ?array $receipt = null): bool
 {
     if ($order['type'] === 'donation') {
         $items   = json_decode($order['items'] ?? '[]', true) ?? [];
-        $don     = $items[0] ?? [];
         // The donor gets the email in the language they donated in.
         $lang      = ($order['lang'] ?? 'bg') === 'en' ? 'en' : 'bg';
         $reference = $order['customer_name'] . ' — ' . ($lang === 'en' ? 'donation' : 'дарение');
@@ -63,6 +62,7 @@ function notify_order_paid(array $order, ?array $receipt = null): bool
                 'donation_message' => $order['donation_message'] ?? '',
                 'order_number'     => $order['order_number'],
                 'payment_method'   => $order['payment_method'] ?? '',
+                'lines'            => array_values(array_filter($items, fn ($l) => is_array($l) && ($l['type'] ?? '') === 'donation')),
             ])
         );
         // "Send me news" ticked in the donation form: sign up now that it is paid.

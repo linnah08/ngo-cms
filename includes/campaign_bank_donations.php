@@ -124,7 +124,7 @@ function campaign_bank_donation_add(PDO $pdo, int $campaignId, array $d): int
         generate_order_number(),
         $d['name'],
         $d['email'],
-        json_encode([['type' => 'donation', 'amount_eur' => $amount]], JSON_UNESCAPED_UNICODE),
+        campaign_bank_donation_items($campaignId, $amount),
         $amount,
         $amount,
         $when,
@@ -135,6 +135,19 @@ function campaign_bank_donation_add(PDO $pdo, int $campaignId, array $d): int
         $d['cert'] ? null : date('Y-m-d H:i:s'),
     ]);
     return (int) $pdo->lastInsertId();
+}
+
+/**
+ * The order's one donation line: for this campaign and its recipient, like a
+ * campaign line from the donation form (donation_lines_from_post()).
+ */
+function campaign_bank_donation_items(int $campaignId, float $amount): string
+{
+    $c = campaign_by_id($campaignId);
+    return (string) json_encode([[
+        'type' => 'donation', 'amount_eur' => $amount,
+        'recipient' => campaign_recipient($c ?? []), 'campaign_id' => $campaignId,
+    ]], JSON_UNESCAPED_UNICODE);
 }
 
 /** Donor details as the certificate reads them (DonationCertGenerator), plus the hand-entry marker. */
@@ -237,7 +250,7 @@ function campaign_bank_donation_update(PDO $pdo, int $campaignId, int $orderId, 
          WHERE id = ? AND campaign_id = ?
     ')->execute([
         $d['name'], $d['email'],
-        json_encode([['type' => 'donation', 'amount_eur' => $amount]], JSON_UNESCAPED_UNICODE),
+        campaign_bank_donation_items($campaignId, $amount),
         $amount, $amount, $when, $when,
         json_encode($inv, JSON_UNESCAPED_UNICODE),
         $notNeeded,

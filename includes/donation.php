@@ -76,18 +76,21 @@ function donation_payment_description(string $order_number, string $lang): strin
     return $site . ' — ' . mb_strtolower(t_or('donation.pay.title', 'Дарение', 'Donation', $lang)) . ' ' . $order_number;
 }
 
+/** The largest online donation: per campaign, for the general donation, and for the whole payment. */
+const DONATION_MAX_EUR = 50000;
+
 /**
  * Check a donation form submission. Returns the donor-facing error messages
  * (empty when it is fine), in $lang.
  */
 function donation_validate(float $amount, string $name, string $email, string $donor_type,
-                           string $company, string $eik, string $lang, string $vat = ''): array {
+                           string $company, string $eik, string $lang, string $vat = '', bool $check_amount = true): array {
     require_once __DIR__ . '/form_validation.php';
     $errors = [];
-    if ($amount < 1) {
+    if ($check_amount && $amount < 1) {
         $errors[] = t_or('donation.err.amount_min', 'Сумата трябва да е поне 1 €.', 'The amount must be at least 1 €.', $lang);
     }
-    if ($amount > 50000) {
+    if ($check_amount && $amount > DONATION_MAX_EUR) {
         $errors[] = t_or('donation.err.amount_max', 'Максималната сума за онлайн дарение е 50 000 €.', 'The largest online donation is 50,000 €.', $lang);
     }
     if ($name === '') {
@@ -118,7 +121,7 @@ function donation_validate(float $amount, string $name, string $email, string $d
 const DONATION_FORM_FIELDS = [
     'amount', 'donor_name', 'donor_email', 'donation_message', 'donor_type',
     'invoice_company', 'invoice_eik', 'invoice_vat', 'payment_method', 'donation_recipient', 'campaign',
-    'nl_topics', 'nl_optin',
+    'nl_topics', 'nl_optin', 'campaign_pick', 'campaign_amount', 'general_pick',
 ];
 
 /**
@@ -132,6 +135,17 @@ function donation_form_fail(array $errors, array $post): void {
         $v = $post[$f] ?? '';
         if ($f === 'nl_topics') {   // the ticked newsletter topics: a list of ids
             $old[$f] = array_values(array_map('intval', array_filter((array) $v, 'is_scalar')));
+            continue;
+        }
+        if ($f === 'campaign_pick') {   // the ticked campaigns: a list of slugs
+            $old[$f] = array_values(array_filter((array) $v, fn ($x) => is_string($x) && donation_slug_ok($x)));
+            continue;
+        }
+        if ($f === 'campaign_amount') {   // slug => the amount typed for it
+            $old[$f] = [];
+            foreach ((array) $v as $slug => $a) {
+                if (is_string($slug) && donation_slug_ok($slug) && is_scalar($a)) $old[$f][$slug] = mb_substr(trim((string) $a), 0, 20);
+            }
             continue;
         }
         $old[$f] = is_string($v) ? mb_substr(trim($v), 0, 2000) : '';
@@ -193,4 +207,157 @@ function donation_campaign_from_request(array $src, string $lang): array {
     }
     $notice = t_or('donation.campaign.ended', 'Тази кампания вече е приключила — дарението ти ще отиде за общата дейност на организацията.', 'This campaign has ended — your donation will support the general work of the organisation.', $lang);
     return ['campaign' => null, 'notice' => $notice];
+}
+
+/** A campaign slug as campaign_save() allows it — checked before it is looked up or kept. */
+function donation_slug_ok(string $slug): bool {
+    return (bool) preg_match('/^[a-z0-9-]{2,80}$/', $slug);
+}
+
+/**
+ * May donors give to the organisation in general, not only to a campaign?
+ * Admin → Кампании → „Общи дарения“ (setting donations_allow_general), on by
+ * default. Only matters while a campaign is open: with none, the form always
+ * takes a general donation, so it is never empty.
+ */
+function donation_general_allowed(): bool {
+    require_once __DIR__ . '/settings.php';
+    return setting_get('donations_allow_general', '1') !== '0';
+}
+
+/**
+ * What the donation form offers: the open campaigns (ticked one by one, an
+ * amount each) and/or a general donation (one amount, and a recipient when
+ * the site has several).
+ *
+ * @return array{campaigns: list<array>, general: bool}
+ */
+function donation_form_options(): array {
+    $campaigns = donation_open_campaigns();
+    return ['campaigns' => $campaigns, 'general' => !$campaigns || donation_general_allowed()];
+}
+
+/** A typed amount as a number, or null when it isn't one ("", "abc", "1e5"). */
+function donation_amount_value(mixed $v): ?float {
+    if (!is_scalar($v)) return null;
+    $v = str_replace([' ', ','], ['', '.'], trim((string) $v));
+    return preg_match('/^\d{1,7}(\.\d{1,2})?$/', $v) ? round((float) $v, 2) : null;
+}
+
+/**
+ * The donation lines a form submission asks for, checked. Returns the order's
+ * items lines — one per ticked campaign ({type, name_bg, name_en, amount_eur,
+ * recipient, campaign_id}) and the general one ({type, amount_eur, recipient})
+ * — their total, and the donor-facing errors (empty when it is fine).
+ *
+ * POST: campaign_pick[] = ticked slugs, campaign_amount[<slug>] = their amounts
+ * (an amount for an unticked campaign is ignored); general_pick = 1 with
+ * `amount` and `donation_recipient` for the general donation. A form from
+ * before campaigns were ticked (still open in a tab) posts no campaign_pick:
+ * its `campaign` field or "campaign:<slug>" recipient is that one campaign with
+ * `amount`, and a plain `amount` is the general donation.
+ *
+ * @return array{lines: list<array>, total: float, errors: list<string>}
+ */
+function donation_lines_from_post(array $post, string $lang): array {
+    require_once __DIR__ . '/site_extensions.php';
+    $opts   = donation_form_options();
+    $open   = [];
+    foreach ($opts['campaigns'] as $c) $open[$c['slug']] = $c;
+    $errors = [];
+    $lines  = [];
+
+    // Which campaigns, with how much.
+    $picks = [];   // slug => raw amount
+    if (array_key_exists('campaign_pick', $post)) {
+        $amounts = is_array($post['campaign_amount'] ?? null) ? $post['campaign_amount'] : [];
+        foreach ((array) $post['campaign_pick'] as $slug) {
+            if (!is_string($slug)) continue;
+            $picks[$slug] = $amounts[$slug] ?? '';
+        }
+        $general = !empty($post['general_pick']);
+    } elseif (($legacy = donation_campaign_slug_from_post($post)) !== '') {
+        $picks[$legacy] = $post['amount'] ?? '';
+        $general = false;
+    } else {
+        $general = !empty($post['general_pick']) || array_key_exists('amount', $post);
+    }
+
+    $max = number_format(DONATION_MAX_EUR, 0, ',', ' ');
+    foreach ($picks as $slug => $raw) {
+        $slug = trim($slug);
+        $c    = $open[$slug] ?? null;
+        if ($c === null) {
+            $known = null;
+            if (donation_slug_ok($slug) && feature_enabled('campaign')) {
+                require_once __DIR__ . '/campaigns.php';
+                $known = campaign_by_slug($slug);
+                if ($known !== null && !campaign_is_public($known)) $known = null;   // a draft's title is not public
+            }
+            $errors[] = $known
+                ? t_or('donation.err.campaign_closed', 'Кампанията „{title}“ вече не приема дарения. Махни отметката от нея.', 'The campaign “{title}” no longer takes donations. Please untick it.', $lang, ['title' => campaign_title($known, $lang)])
+                : t_or('donation.err.campaign_unknown', 'Една от избраните кампании вече не приема дарения. Избери отново от списъка.', 'One of the campaigns you picked no longer takes donations. Please choose again from the list.', $lang);
+            continue;
+        }
+        $title  = campaign_title($c, $lang);
+        $amount = donation_amount_value($raw);
+        if ($amount === null || $amount < 1) {
+            $errors[] = t_or('donation.err.campaign_amount', 'Напиши сума поне 1 € за „{title}“.', 'Please enter at least 1 € for “{title}”.', $lang, ['title' => $title]);
+            continue;
+        }
+        if ($amount > DONATION_MAX_EUR) {
+            $errors[] = t_or('donation.err.campaign_amount_max', 'Сумата за „{title}“ е над {max} € — това е най-голямото онлайн дарение.', 'The amount for “{title}” is over {max} € — the largest online donation.', $lang, ['title' => $title, 'max' => $max]);
+            continue;
+        }
+        $lines[] = [
+            'type'        => 'donation',
+            // The line's name on the order, in emails and in the admin — in both languages, like a shop line.
+            'name_bg'     => t_or('donation.line.campaign', 'Дарение за „{title}“', 'Donation to “{title}”', 'bg', ['title' => campaign_title($c, 'bg')]),
+            'name_en'     => t_or('donation.line.campaign', 'Дарение за „{title}“', 'Donation to “{title}”', 'en', ['title' => campaign_title($c, 'en')]),
+            'amount_eur'  => $amount,
+            'recipient'   => campaign_recipient($c),
+            'campaign_id' => (int) $c['id'],
+        ];
+    }
+
+    if ($general) {
+        if (!$opts['general']) {
+            $errors[] = t_or('donation.err.general_off', 'В момента даряваме само за кампаниите — избери поне една от тях.', 'Right now donations go to our campaigns — please pick at least one.', $lang);
+        } else {
+            $amount = donation_amount_value($post['amount'] ?? '');
+            if ($amount === null || $amount < 1) {
+                $errors[] = $picks
+                    ? t_or('donation.err.general_amount', 'Напиши сума поне 1 € за общата подкрепа.', 'Please enter at least 1 € for the general support.', $lang)
+                    : t_or('donation.err.amount_min', 'Сумата трябва да е поне 1 €.', 'The amount must be at least 1 €.', $lang);
+            } elseif ($amount > DONATION_MAX_EUR) {
+                $errors[] = t_or('donation.err.amount_max', 'Максималната сума за онлайн дарение е 50 000 €.', 'The largest online donation is 50,000 €.', $lang);
+            } else {
+                $r = $post['donation_recipient'] ?? null;
+                $lines[] = ['type' => 'donation', 'amount_eur' => $amount,
+                            'recipient' => donation_recipient_clean(is_string($r) && !str_starts_with($r, 'campaign:') ? $r : null)];
+            }
+        }
+    }
+
+    if (!$picks && !$general) {
+        $errors[] = $opts['general']
+            ? t_or('donation.err.pick_one', 'Избери поне една кампания (или общата подкрепа) и напиши сума.', 'Please pick at least one campaign (or the general support) and enter an amount.', $lang)
+            : t_or('donation.err.pick_campaign', 'Избери поне една кампания и напиши сума.', 'Please pick at least one campaign and enter an amount.', $lang);
+    }
+
+    $total = round(array_sum(array_column($lines, 'amount_eur')), 2);
+    if (!$errors && $total > DONATION_MAX_EUR) {
+        $errors[] = t_or('donation.err.total_max', 'Общата сума е {total} €, а най-голямото онлайн дарение е {max} €. Намали някоя от сумите.', 'The total is {total} €, and the largest online donation is {max} €. Please lower one of the amounts.', $lang, ['total' => number_format($total, 2, ',', ' '), 'max' => $max]);
+    }
+    return ['lines' => $errors ? [] : $lines, 'total' => $errors ? 0.0 : $total, 'errors' => $errors];
+}
+
+/**
+ * The order's single campaign (orders.campaign_id) for these lines: set when
+ * every line is for one and the same campaign, so older readers of
+ * orders.campaign_id keep working; null when there are several or a general line.
+ */
+function donation_lines_campaign_id(array $lines): ?int {
+    $ids = array_unique(array_map(fn ($l) => isset($l['campaign_id']) ? (int) $l['campaign_id'] : 0, $lines));
+    return count($ids) === 1 && $ids[0] > 0 ? $ids[0] : null;
 }

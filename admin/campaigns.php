@@ -20,6 +20,8 @@ module_admin_guard('campaign');
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/campaigns.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/campaign_expense_types.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/campaign_bank_donations.php';
+require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/site_extensions.php';   // donation recipients
+require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/donation.php';          // donation_general_allowed()
 
 $page_head_extra = tinymce_script_tag();
 $form_errors = [];
@@ -40,6 +42,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $n = campaigns_bulk_status((array) ($_POST['ids'] ?? []), $status);
         if ($n > 0) flash_set('success', $n === 1 ? '1 кампания е обновена.' : "$n кампании са обновени.");
         else        flash_set('error', 'Нищо не е променено — избери поне една кампания и състояние.');
+        header('Location: ' . $back);
+        exit;
+    }
+
+    // „Общи дарения“: may donors also give to the organisation in general, not only to a campaign?
+    if ($action === 'general_donations') {
+        setting_set('donations_allow_general', !empty($_POST['allow_general']) ? '1' : '0');
+        flash_set('success', !empty($_POST['allow_general'])
+            ? 'Запазено: дарителите могат да избират и обща подкрепа.'
+            : 'Запазено: дарителите избират само между отворените кампании.');
         header('Location: ' . $back);
         exit;
     }
@@ -141,6 +153,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             'goal_eur' => str_replace([',', ' '], ['.', ''], (string) ($_POST['goal_eur'] ?? '')),
             'end_date' => (string) ($_POST['end_date'] ?? ''),
             'status'   => (string) ($_POST['status'] ?? 'draft'),
+            'recipient' => is_string($_POST['recipient'] ?? null) ? $_POST['recipient'] : '',
         ];
         $rows  = campaign_expense_rows_from_post($_POST);
         $types = campaign_expense_types_from_post($_POST);
@@ -173,7 +186,7 @@ if ($form === null && isset($_GET['edit'])) {
 }
 if ($form === null && isset($_GET['new'])) {
     $form = ['id' => null, 'slug' => '', 'title' => '', 'title_en' => '', 'text' => '', 'text_en' => '', 'image' => '',
-             'goal_eur' => '', 'end_date' => '', 'status' => 'draft', 'expenses' => [], 'types' => []];
+             'goal_eur' => '', 'end_date' => '', 'status' => 'draft', 'recipient' => '', 'expenses' => [], 'types' => []];
 }
 
 // ── The list ─────────────────────────────────────────────────────────────────
@@ -231,6 +244,13 @@ require_once $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/admin-header.php';
       <div style="<?= $cell ?>"><label for="end_date" style="<?= $lbl ?>">Крайна дата <span style="font-weight:400;color:#64748b;">— по желание</span></label>
         <input id="end_date" type="date" name="end_date" value="<?= h((string) $form['end_date']) ?>" style="<?= $inp ?>">
         <p style="margin:.3rem 0 0;font-size:.8rem;color:#64748b;">След тази дата кампанията спира да приема дарения.</p></div>
+      <?php if (donation_recipients_choosable()): $_rec = campaign_recipient($form); ?>
+      <div style="<?= $cell ?>"><label for="recipient" style="<?= $lbl ?>">Получател на даренията</label>
+        <select id="recipient" name="recipient" style="<?= $inp ?>" aria-describedby="recipientHelp">
+          <?php foreach (donation_recipient_keys() as $_rk): ?><option value="<?= h($_rk) ?>"<?= $_rk === $_rec ? ' selected' : '' ?>><?= h(donation_recipient_order_label($_rk)) ?></option><?php endforeach; ?>
+        </select>
+        <p id="recipientHelp" style="margin:.3rem 0 0;font-size:.8rem;color:#64748b;">Даренията за кампанията се водят на него — в сертификатите и в отчетите.</p></div>
+      <?php endif; ?>
     </div>
   </div>
 
@@ -540,6 +560,18 @@ require_once $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/admin-header.php';
   <a class="btn btn--primary" href="/admin/campaigns.php?new=1">+ Нова кампания</a>
 </div>
 <p style="margin:0 0 1rem;color:#64748b;font-size:.9rem;">Всяка кампания има своя страница с цел, напредък, бутон „Дари“ и списък с разходите. Активните се показват и на началната страница.</p>
+
+<form method="post" style="<?= $card ?>">
+  <?= csrf_field() ?><input type="hidden" name="action" value="general_donations">
+  <input type="hidden" name="return_status" value="<?= h($f_status) ?>">
+  <h2 style="margin:0 0 .5rem;font-size:1.05rem;">Общи дарения</h2>
+  <label for="allow_general" style="display:flex;gap:.6rem;align-items:flex-start;cursor:pointer;min-height:44px;">
+    <input type="checkbox" id="allow_general" name="allow_general" value="1"<?= donation_general_allowed() ? ' checked' : '' ?> aria-describedby="allowGeneralHelp" style="width:1.2rem;height:1.2rem;margin:.1rem 0 0;flex:none;">
+    <span style="font-weight:600;">Дарителите могат да избират и обща подкрепа за организацията, не само кампания</span>
+  </label>
+  <p id="allowGeneralHelp" style="margin:.2rem 0 .75rem;font-size:.85rem;color:#64748b;">Когато е изключено, формата за дарение предлага само отворените кампании. Ако няма отворена кампания, тя пак приема общи дарения.</p>
+  <button type="submit" class="btn btn--outline">Запази</button>
+</form>
 
 <nav aria-label="Филтър по състояние" style="display:flex;flex-wrap:wrap;gap:.4rem;margin:0 0 1rem;">
   <?php foreach (['' => 'Всички'] + ['active' => 'Активни', 'draft' => 'Чернови', 'completed' => 'Завършени'] as $k => $l): $on = $f_status === $k; ?>

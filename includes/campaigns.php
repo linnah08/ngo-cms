@@ -3,8 +3,10 @@
  * Campaigns (feature 'campaign') — several fundraising campaigns side by side.
  *
  * A campaign has a goal, a page and an expense list. Its raised amount is the
- * sum of paid orders tagged with it (donations, and pledge orders of the old
- * single campaign), so a payment is counted once. Its public expenses are
+ * sum of the paid donation lines tagged with it (one payment may give to
+ * several campaigns), plus older orders tagged as a whole (orders.campaign_id:
+ * donations, and pledge orders of the old single campaign), so a payment is
+ * counted once. Its public expenses are
  * hand-typed rows plus volunteer expenses tagged with it — those only once
  * their report is reimbursed, and only as date, expense type and amount: never the
  * volunteer, the young person, the note or the receipt.
@@ -175,11 +177,63 @@ function campaign_is_public(array $c): bool
     return in_array($c['status'] ?? '', ['active', 'completed'], true);
 }
 
+/**
+ * How much of one order went to campaign $id, or null when none of it did.
+ *
+ * An order's donation lines name their campaign (items JSON: campaign_id), so
+ * one payment can be split over several campaigns. An older order whose lines
+ * name none counts whole for orders.campaign_id, as before.
+ */
+function order_campaign_share(array $order, int $id): ?float
+{
+    $items = json_decode((string) ($order['items'] ?? ''), true);
+    $per_line = false;
+    $sum      = 0.0;
+    $found    = false;
+    foreach (is_array($items) ? $items : [] as $line) {
+        if (!is_array($line) || !array_key_exists('campaign_id', $line)) continue;
+        $per_line = true;
+        if (($line['type'] ?? '') === 'donation' && is_numeric($line['campaign_id']) && (int) $line['campaign_id'] === $id) {
+            $found = true;
+            $sum  += (float) ($line['amount_eur'] ?? $line['subtotal_eur'] ?? 0);
+        }
+    }
+    if ($per_line) return $found ? round($sum, 2) : null;
+    return (int) ($order['campaign_id'] ?? 0) === $id ? round((float) ($order['total_eur'] ?? 0), 2) : null;
+}
+
+/**
+ * The orders that gave to campaign $id (any payment state unless $paid_only),
+ * each with 'campaign_share': its part for this campaign. The LIKE only narrows
+ * the rows; order_campaign_share() reads the JSON exactly, so campaign 1 never
+ * picks up a line of campaign 12.
+ */
+function campaign_orders(int $id, bool $paid_only = true): array
+{
+    // MySQL keeps a JSON column as `"campaign_id": 12`, MariaDB as it was written (`"campaign_id":12`).
+    $sql = 'SELECT id, campaign_id, total_eur, items, payment_status FROM orders WHERE (campaign_id = ? OR items LIKE ? OR items LIKE ?)'
+         . ($paid_only ? " AND payment_status = 'paid'" : '');
+    $st = get_pdo()->prepare($sql);
+    $st->execute([$id, '%"campaign\\_id":' . $id . '%', '%"campaign\\_id": ' . $id . '%']);
+    $out = [];
+    foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $o) {
+        $share = order_campaign_share($o, $id);
+        if ($share === null) continue;
+        $out[] = $o + ['campaign_share' => $share];
+    }
+    return $out;
+}
+
 function campaign_raised(int $id): float
 {
-    $stmt = get_pdo()->prepare("SELECT COALESCE(SUM(total_eur), 0) FROM orders WHERE campaign_id = ? AND payment_status = 'paid'");
-    $stmt->execute([$id]);
-    return round((float) $stmt->fetchColumn(), 2);
+    return round(array_sum(array_column(campaign_orders($id), 'campaign_share')), 2);
+}
+
+/** Who receives the campaign's donations: its recipient, else the site's default one. */
+function campaign_recipient(array $c): string
+{
+    require_once __DIR__ . '/site_extensions.php';
+    return donation_recipient_clean($c['recipient'] ?? null);
 }
 
 function campaign_progress_pct(float $raised, float $goal): int
@@ -264,18 +318,26 @@ function campaign_save(array $d, ?int $id = null): int
         throw new InvalidArgumentException('Вече има кампания с този адрес — избери друг.');
     }
 
+    // Who receives its donations: only one of the site's recipients is kept
+    // (anything else becomes the default one); not given = the default.
+    $recipient = null;
+    if (isset($d['recipient']) && is_string($d['recipient']) && $d['recipient'] !== '') {
+        require_once __DIR__ . '/site_extensions.php';
+        $recipient = donation_recipient_clean($d['recipient']);
+    }
+
     $vals = [
         $slug, $title, trim((string) ($d['title_en'] ?? '')),
         (string) ($d['text'] ?? ''), (string) ($d['text_en'] ?? ''),
-        trim((string) ($d['image'] ?? '')), $goal, $end === '' ? null : $end, $status,
+        trim((string) ($d['image'] ?? '')), $goal, $end === '' ? null : $end, $status, $recipient,
     ];
     if ($id === null) {
-        $pdo->prepare('INSERT INTO campaigns (slug,title,title_en,text,text_en,image,goal_eur,end_date,status) VALUES (?,?,?,?,?,?,?,?,?)')
+        $pdo->prepare('INSERT INTO campaigns (slug,title,title_en,text,text_en,image,goal_eur,end_date,status,recipient) VALUES (?,?,?,?,?,?,?,?,?,?)')
             ->execute($vals);
         return (int) $pdo->lastInsertId();
     }
     $vals[] = $id;
-    $pdo->prepare('UPDATE campaigns SET slug=?,title=?,title_en=?,text=?,text_en=?,image=?,goal_eur=?,end_date=?,status=? WHERE id=?')
+    $pdo->prepare('UPDATE campaigns SET slug=?,title=?,title_en=?,text=?,text_en=?,image=?,goal_eur=?,end_date=?,status=?,recipient=? WHERE id=?')
         ->execute($vals);
     return $id;
 }
@@ -470,9 +532,7 @@ function campaigns_bulk_status(array $ids, string $status): int
 function campaign_delete_blocker(int $id): ?string
 {
     $pdo = get_pdo();
-    $st = $pdo->prepare('SELECT COUNT(*) FROM orders WHERE campaign_id = ?');
-    $st->execute([$id]);
-    $orders = (int) $st->fetchColumn();
+    $orders = count(campaign_orders($id, false));
     $st = $pdo->prepare('SELECT COUNT(*) FROM volunteer_expenses WHERE campaign_id = ?');
     $st->execute([$id]);
     $expenses = (int) $st->fetchColumn();

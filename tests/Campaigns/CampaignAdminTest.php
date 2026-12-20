@@ -39,6 +39,56 @@ final class CampaignAdminTest extends TestCase
         return campaign_by_id($id)['status'] ?? null;
     }
 
+    public function testGeneralDonationsSettingIsSavedFromTheList(): void
+    {
+        with_setting('donations_allow_general', '1', function () {
+            $html = run_admin_page('admin/campaigns.php', [], ['method' => 'GET'])['body'];
+            $this->assertStringContainsString('Общи дарения', $html);
+            $this->assertMatchesRegularExpression('/id="allow_general" name="allow_general" value="1" checked/', $html);
+
+            $r = run_admin_page('admin/campaigns.php', ['action' => 'general_donations']);
+            $this->assertSame(302, $r['status']);
+            $this->assertFalse(donation_general_allowed());
+            $this->assertDoesNotMatchRegularExpression('/id="allow_general" name="allow_general" value="1" checked/',
+                run_admin_page('admin/campaigns.php', [], ['method' => 'GET'])['body']);
+
+            run_admin_page('admin/campaigns.php', ['action' => 'general_donations', 'allow_general' => '1']);
+            $this->assertTrue(donation_general_allowed());
+
+            $r = run_admin_page('admin/campaigns.php', ['action' => 'general_donations'], ['csrf' => false]);
+            $this->assertSame(400, $r['status']);
+            $this->assertTrue(donation_general_allowed(), 'no change without the token');
+        });
+    }
+
+    public function testRecipientIsAskedOnlyWhenTheSiteHasSeveral(): void
+    {
+        $id = $this->campaign('С получател');
+        $f  = tempnam(sys_get_temp_dir(), 'ext') . '.php';
+        try {
+            file_put_contents($f, '<?php return ["recipients" => ["foundation" => ["label_bg" => "Фондацията", "purpose_bg" => "П", "default" => true]]];');
+            $html = run_admin_page('admin/campaigns.php', [], ['method' => 'GET', 'get' => ['edit' => $id], 'globals' => ['_om_site_extensions_file' => $f]])['body'];
+            $this->assertStringNotContainsString('name="recipient"', $html);
+
+            file_put_contents($f, '<?php return ["recipients" => [
+                "foundation" => ["label_bg" => "Фондацията", "purpose_bg" => "П", "default" => true],
+                "centre"     => ["label_bg" => "Центърът", "purpose_bg" => "П", "order_label" => "Център Пример"]]];');
+            $html = run_admin_page('admin/campaigns.php', [], ['method' => 'GET', 'get' => ['edit' => $id], 'globals' => ['_om_site_extensions_file' => $f]])['body'];
+            $this->assertStringContainsString('Получател на даренията', $html);
+            $this->assertMatchesRegularExpression('/<option value="foundation" selected>/', $html);
+            $this->assertStringContainsString('<option value="centre">Център Пример</option>', $html);
+
+            $c = campaign_by_id($id);
+            $post = ['action' => 'save', 'id' => $id, 'slug' => $c['slug'], 'title' => $c['title'], 'goal_eur' => '100', 'status' => 'active', 'recipient' => 'centre'];
+            run_admin_page('admin/campaigns.php', $post, ['globals' => ['_om_site_extensions_file' => $f]]);
+            $this->assertSame('centre', campaign_by_id($id)['recipient']);
+            run_admin_page('admin/campaigns.php', ['recipient' => 'evil'] + $post, ['globals' => ['_om_site_extensions_file' => $f]]);
+            $this->assertSame('foundation', campaign_by_id($id)['recipient'], 'not one of the site\'s recipients: the default');
+        } finally {
+            @unlink($f);
+        }
+    }
+
     public function testPostWithoutCsrfRejected(): void
     {
         $id = $this->campaign('Без токен');

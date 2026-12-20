@@ -113,6 +113,68 @@ final class CampaignsDbTest extends TestCase
         $this->assertSame(40.0, campaign_raised($b));
     }
 
+    /** A paid (or not) order whose items carry one donation line per campaign; orders.campaign_id as given. */
+    private function makeLinesOrder(array $lines, ?int $orderCampaign = null, string $payment = 'paid'): int
+    {
+        $items = [];
+        foreach ($lines as [$cid, $amount]) {
+            $items[] = ['type' => 'donation', 'amount_eur' => $amount, 'recipient' => 'foundation'] + ($cid !== null ? ['campaign_id' => $cid] : []);
+        }
+        $total = array_sum(array_column($lines, 1));
+        self::$pdo->prepare(
+            "INSERT INTO orders (order_number,type,status,lang,customer_name,customer_email,items,
+                                 subtotal_eur,shipping_eur,total_eur,payment_method,payment_status,campaign_id)
+             VALUES (?,'donation','confirmed','bg','Тест','t@example.test',?,?,0,?,'card',?,?)"
+        )->execute(['TC-' . bin2hex(random_bytes(5)), json_encode($items), $total, $total, $payment, $orderCampaign]);
+        $id = (int) self::$pdo->lastInsertId();
+        self::$order_ids[] = $id;
+        return $id;
+    }
+
+    public function testOnePaymentForSeveralCampaignsCountsPerLine(): void
+    {
+        $a = $this->makeCampaign();
+        $b = $this->makeCampaign();
+        $this->makeLinesOrder([[$a, 30.0], [$b, 20.0]]);            // one payment, two campaigns
+        $this->makeLinesOrder([[$a, 5.0], [null, 7.0]]);             // a campaign and general support
+        $this->makeLinesOrder([[$b, 100.0]], $b);                    // one campaign: orders.campaign_id set too
+        $this->makeLinesOrder([[$a, 999.0], [$b, 999.0]], null, 'pending');
+        $this->makeOrder($a, 11.0);                                  // an older order: no line names a campaign
+
+        $this->assertSame(46.0, campaign_raised($a));
+        $this->assertSame(120.0, campaign_raised($b));
+        $this->assertNull(campaign_delete_blocker($this->makeCampaign()));
+        $c = $this->makeCampaign();
+        $this->makeLinesOrder([[$a, 1.0], [$c, 2.0]], null, 'pending');
+        $this->assertNotNull(campaign_delete_blocker($c), 'a line for it, even unpaid, keeps it from being deleted');
+    }
+
+    public function testCampaignOneNeverCountsALineOfCampaignTwelve(): void
+    {
+        $order = ['campaign_id' => null, 'total_eur' => 60, 'items' => json_encode([
+            ['type' => 'donation', 'amount_eur' => 50, 'campaign_id' => 12],
+            ['type' => 'donation', 'amount_eur' => 10, 'campaign_id' => 112],
+        ])];
+        $this->assertNull(order_campaign_share($order, 1));
+        $this->assertSame(50.0, order_campaign_share($order, 12));
+        $this->assertSame(10.0, order_campaign_share($order, 112));
+        // A line that names a campaign wins over orders.campaign_id; without one, the whole total counts.
+        $this->assertNull(order_campaign_share(['campaign_id' => 1] + $order, 1));
+        $this->assertSame(60.0, order_campaign_share(['campaign_id' => 1, 'total_eur' => 60, 'items' => '[]'], 1));
+        $this->assertSame(60.0, order_campaign_share(['campaign_id' => 1, 'total_eur' => 60, 'items' => 'not json'], 1));
+        $this->assertNull(order_campaign_share(['campaign_id' => null, 'total_eur' => 60,
+            'items' => json_encode([['type' => 'product', 'campaign_id' => 1, 'subtotal_eur' => 60]])], 1), 'only donation lines count');
+    }
+
+    public function testNoFalseMatchBetweenNeighbouringIdsInTheDatabase(): void
+    {
+        $a  = $this->makeCampaign();
+        // A line for campaign "<a>0" / "<a>1"… would match a LIKE on "<a>"; it must not be counted.
+        $this->makeLinesOrder([[(int) ($a . '0'), 40.0], [(int) ($a . '1'), 3.0]]);
+        $this->makeLinesOrder([[$a, 2.5]]);
+        $this->assertSame(2.5, campaign_raised($a));
+    }
+
     public function testPledgeOrderCountedOnce(): void
     {
         $c = $this->makeCampaign();
