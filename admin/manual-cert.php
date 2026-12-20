@@ -83,7 +83,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $display_name = $donor_type === 'company' ? $company_name : $donor_name;
 
         // ── Create synthetic orders row ───────────────────────────────────────
-        $order_number = generate_order_number();
         $items_json = json_encode([[
             'type'       => 'donation',
             'amount_eur' => $amount_eur,
@@ -91,14 +90,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         ]]);
 
         try {
-            $pdo->prepare("
+            $order_number = order_insert($pdo, "
                 INSERT INTO orders
                     (order_number, type, status, customer_name, customer_email,
                      items, subtotal_eur, shipping_eur, total_eur,
                      payment_method, payment_status, invoice_data, created_at)
                 VALUES (?, 'donation', 'confirmed', ?, ?, ?, ?, 0, ?, ?, 'paid', ?, ?)
-            ")->execute([
-                $order_number,
+            ", [
                 $display_name,
                 $email,
                 $items_json,

@@ -89,19 +89,18 @@ if ($donor_type === 'company') {   // store them the way the certificate prints 
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/newsletter.php';
 $consents = newsletter_donation_consent($_POST);
 
-$pdo          = get_pdo();
-$order_number = generate_order_number();
+$pdo = get_pdo();
 
 $items_json = json_encode($lines, JSON_UNESCAPED_UNICODE);
 
-$pdo->prepare("
+$order_number = order_insert($pdo, "
     INSERT INTO orders
       (order_number,type,status,lang,customer_name,customer_email,items,
        subtotal_eur,shipping_eur,total_eur,donation_message,
        payment_method,payment_status,invoice_data,consents,campaign_id)
     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-")->execute([
-    $order_number, 'donation', 'new', $order_lang,
+", [
+    'donation', 'new', $order_lang,
     $name, $email, $items_json,
     $amount, 0, $amount,
     $message ?: null,

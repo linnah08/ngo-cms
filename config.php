@@ -972,6 +972,33 @@ function generate_order_number(): string {
 }
 
 /**
+ * Saves a new orders row under a fresh order number and returns the number used.
+ * Order numbers end in four random characters, so two orders of one day can
+ * draw the same one; the row is then saved again under another number instead
+ * of the order failing. $sql's first placeholder is the order number, $params
+ * are the others in order. $next makes the numbers (a test passes its own).
+ * Safe inside a transaction: MySQL/MariaDB undo only the failed statement.
+ */
+function order_insert(PDO $pdo, string $sql, array $params, ?callable $next = null, int $tries = 10): string {
+    $next ??= 'generate_order_number';
+    $stmt = $pdo->prepare($sql);
+    for ($try = 1; ; $try++) {
+        $number = (string) $next();
+        try {
+            $stmt->execute([$number, ...array_values($params)]);
+            return $number;
+        } catch (PDOException $e) {
+            if ($try >= $tries || !order_number_taken($e)) throw $e;
+        }
+    }
+}
+
+/** Whether $e is a duplicate order number (error 1062 on the order_number key). */
+function order_number_taken(PDOException $e): bool {
+    return (int) ($e->errorInfo[1] ?? 0) === 1062 && str_contains($e->getMessage(), 'order_number');
+}
+
+/**
  * Whether $n is shaped like an order number. Any prefix is accepted, not only
  * the current one: orders placed before the prefix was changed keep working.
  */

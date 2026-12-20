@@ -113,15 +113,14 @@ function campaign_bank_donation_add(PDO $pdo, int $campaignId, array $d): int
     $amount = round((float) $d['amount'], 2);
     $when   = $d['date'] . ' 12:00:00';   // the transfer's day; the time is not known
 
-    $pdo->prepare("
+    order_insert($pdo, "
         INSERT INTO orders
           (order_number, type, status, lang, customer_name, customer_email, items,
            subtotal_eur, shipping_eur, total_eur, payment_method, payment_status,
            paid_at, invoice_data, consents, campaign_id, created_at,
            donation_cert_not_needed_at)
         VALUES (?, 'donation', 'confirmed', 'bg', ?, ?, ?, ?, 0, ?, 'bank_transfer', 'paid', ?, ?, ?, ?, ?, ?)
-    ")->execute([
-        generate_order_number(),
+    ", [
         $d['name'],
         $d['email'],
         campaign_bank_donation_items($campaignId, $amount),

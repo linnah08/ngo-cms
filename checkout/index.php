@@ -468,19 +468,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
             }
 
-            $order_number = generate_order_number();
             $inv_data_json = isset($d['invoice_data'])
                 ? json_encode($d['invoice_data'], JSON_UNESCAPED_UNICODE)
                 : null;
-            $pdo->prepare("
+            $order_number = order_insert($pdo, "
                 INSERT INTO orders
                   (order_number,type,status,lang,customer_name,customer_email,customer_phone,
                    delivery_type,courier,courier_office_code,courier_office_name,
                    delivery_address,delivery_city,items,subtotal_eur,shipping_eur,total_eur,
                    payment_method,payment_status,invoice_data,consents)
                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-            ")->execute([
-                $order_number, 'physical', 'new', $order_lang,
+            ", [
+                'physical', 'new', $order_lang,
                 $d['customer_name'], $d['customer_email'], $d['customer_phone'],
                 $d['delivery_type'], $d['courier'],
                 $d['courier_office_code'] ?? null, $d['courier_office_name'] ?? null,

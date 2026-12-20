@@ -65,19 +65,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             'vat_number'      => $vat_number,
             'mol'             => $mol,
         ];
-        $order_number = generate_order_number();
         $stock_short  = [];
         try {
             // The order and its stock change are saved together, or not at all.
             $pdo->beginTransaction();
-            $pdo->prepare("
+            $order_number = order_insert($pdo, "
                 INSERT INTO orders
                     (order_number, type, status, customer_name, customer_email,
                      items, subtotal_eur, shipping_eur, total_eur,
                      payment_method, payment_status, invoice_data, created_at)
                 VALUES (?, 'physical', 'confirmed', ?, ?, ?, ?, ?, ?, ?, 'paid', ?, ?)
-            ")->execute([
-                $order_number,
+            ", [
                 $company_name,
                 $email,
                 json_encode($items),

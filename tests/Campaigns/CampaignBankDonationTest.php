@@ -178,9 +178,9 @@ final class CampaignBankDonationTest extends TestCase
         $this->add($other);
         // A bank-transfer donation of this campaign that was not typed in here (e.g. the public form)
         $pdo = get_pdo();
-        $pdo->prepare("INSERT INTO orders (order_number,type,status,customer_name,customer_email,items,subtotal_eur,shipping_eur,total_eur,payment_method,payment_status,invoice_data,campaign_id)
-                       VALUES (?, 'donation', 'new', 'Онлайн', 'o@example.org', '[]', 10, 0, 10, 'bank_transfer', 'paid', '{}', ?)")
-            ->execute([generate_order_number(), $cid]);
+        order_insert($pdo, "INSERT INTO orders (order_number,type,status,customer_name,customer_email,items,subtotal_eur,shipping_eur,total_eur,payment_method,payment_status,invoice_data,campaign_id)
+                       VALUES (?, 'donation', 'new', 'Онлайн', 'o@example.org', '[]', 10, 0, 10, 'bank_transfer', 'paid', '{}', ?)",
+            [$cid]);
         self::$orderIds[] = (int) $pdo->lastInsertId();
 
         $rows = campaign_bank_donations($pdo, $cid);
@@ -207,9 +207,9 @@ final class CampaignBankDonationTest extends TestCase
         $pdo->prepare("INSERT INTO documents (order_id, type, number, formatted_number, file_path) VALUES (?, 'donation_cert', 999999, '999999', 'x.pdf')")->execute([$id]);
         $this->assertNotNull(campaign_bank_donation_delete($pdo, $cid, $id), 'has a certificate');
 
-        $pdo->prepare("INSERT INTO orders (order_number,type,status,customer_name,customer_email,items,subtotal_eur,shipping_eur,total_eur,payment_method,payment_status,invoice_data,campaign_id)
-                       VALUES (?, 'donation', 'new', 'Онлайн', 'o@example.org', '[]', 10, 0, 10, 'card', 'paid', '{}', ?)")
-            ->execute([generate_order_number(), $cid]);
+        order_insert($pdo, "INSERT INTO orders (order_number,type,status,customer_name,customer_email,items,subtotal_eur,shipping_eur,total_eur,payment_method,payment_status,invoice_data,campaign_id)
+                       VALUES (?, 'donation', 'new', 'Онлайн', 'o@example.org', '[]', 10, 0, 10, 'card', 'paid', '{}', ?)",
+            [$cid]);
         $online = (int) $pdo->lastInsertId();
         self::$orderIds[] = $online;
         $this->assertNotNull(campaign_bank_donation_delete($pdo, $cid, $online), 'online donation');
@@ -259,9 +259,9 @@ final class CampaignBankDonationTest extends TestCase
         $cid = $this->campaign();
         $id  = $this->add($cid);
         $this->assertNull(campaign_bank_donation_get($pdo, $this->campaign(), $id));
-        $pdo->prepare("INSERT INTO orders (order_number,type,status,customer_name,customer_email,items,subtotal_eur,shipping_eur,total_eur,payment_method,payment_status,invoice_data,campaign_id)
-                       VALUES (?, 'donation', 'new', 'Онлайн', 'o@example.org', '[]', 10, 0, 10, 'card', 'paid', '{}', ?)")
-            ->execute([generate_order_number(), $cid]);
+        order_insert($pdo, "INSERT INTO orders (order_number,type,status,customer_name,customer_email,items,subtotal_eur,shipping_eur,total_eur,payment_method,payment_status,invoice_data,campaign_id)
+                       VALUES (?, 'donation', 'new', 'Онлайн', 'o@example.org', '[]', 10, 0, 10, 'card', 'paid', '{}', ?)",
+            [$cid]);
         $online = (int) $pdo->lastInsertId();
         self::$orderIds[] = $online;
         $this->assertNull(campaign_bank_donation_get($pdo, $cid, $online));
