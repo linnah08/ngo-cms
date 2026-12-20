@@ -89,7 +89,7 @@ final class CampaignExpenseTypesTest extends TestCase
 
     public function test_clean_drops_empty_rows_and_rejects_bad_ones(): void
     {
-        $this->assertSame([['id' => 0, 'label' => 'лична карта', 'label_en' => 'ID card']],
+        $this->assertSame([['id' => 0, 'key' => '', 'label' => 'лична карта', 'label_en' => 'ID card']],
             campaign_expense_types_clean([['label' => '  лична   карта ', 'label_en' => 'ID card'], ['label' => '', 'label_en' => '']]));
         foreach ([
             [['label' => '', 'label_en' => 'fine']],

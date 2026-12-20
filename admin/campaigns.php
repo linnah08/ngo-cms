@@ -159,11 +159,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $types = campaign_expense_types_from_post($_POST);
         if ($id !== null && !campaign_by_id($id)) $id = null;
         try {
-            campaign_expenses_clean($rows);   // check the rows first, so nothing is half-saved
-            campaign_expense_types_clean($types);
+            // Check everything first, so nothing is half-saved. An expense row
+            // picks a type by its key on the form: a type listed above (saved or
+            // just added), or one of this campaign's removed types it already had.
+            $saved_keys = [];
+            foreach ($id !== null ? campaign_expense_types(get_pdo(), $id, true) : [] as $t) $saved_keys['t' . $t['id']] = $t['id'];
+            $listed_keys = [];
+            foreach (campaign_expense_types_clean($types) as $t) {
+                if ($t['key'] !== '' && ($t['key'][0] === 'n' || isset($saved_keys[$t['key']]))) $listed_keys[$t['key']] = true;
+            }
+            campaign_expenses_clean($rows, $listed_keys + $saved_keys);
             $id = campaign_save($data, $id);
+            $keep = [];
+            foreach ($rows as $r) if (isset($saved_keys[$r['type']])) $keep[] = $saved_keys[$r['type']];
+            $ids = campaign_expense_types_save(get_pdo(), $id, $types, $keep) + $saved_keys;
+            foreach ($rows as &$r) $r['type_id'] = $ids[$r['type']] ?? null;
+            unset($r);
             campaign_expenses_replace($id, $rows);
-            campaign_expense_types_save(get_pdo(), $id, $types);
             flash_set('success', 'Кампанията е запазена.');
             header('Location: /admin/campaigns.php?edit=' . $id);
             exit;
@@ -178,10 +190,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 if ($form === null && isset($_GET['edit'])) {
     $row = campaign_by_id((int) $_GET['edit']);
     if ($row) {
-        $st = get_pdo()->prepare('SELECT expense_date AS date, label, label_en, amount FROM campaign_expenses WHERE campaign_id = ? ORDER BY expense_date, id');
+        $st = get_pdo()->prepare('SELECT expense_date AS date, label, label_en, amount, expense_type_id FROM campaign_expenses WHERE campaign_id = ? ORDER BY expense_date, id');
         $st->execute([(int) $row['id']]);
-        $form = $row + ['expenses' => $st->fetchAll(PDO::FETCH_ASSOC),
-                        'types'    => campaign_expense_types(get_pdo(), (int) $row['id'])];
+        $expenses = array_map(fn($e) => $e + ['type' => $e['expense_type_id'] !== null ? 't' . $e['expense_type_id'] : '',
+                                              'old'  => $e['expense_type_id'] === null], $st->fetchAll(PDO::FETCH_ASSOC));
+        $types = campaign_expense_types(get_pdo(), (int) $row['id']);
+        $form = $row + ['expenses' => $expenses,
+                        'types'    => array_map(fn($t) => $t + ['key' => 't' . $t['id']], $types)];
     }
 }
 if ($form === null && isset($_GET['new'])) {
@@ -272,18 +287,37 @@ require_once $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/admin-header.php';
     </div>
   </div>
 
+  <?php
+    // The types, each with its key on this form: an expense row picks one by key, also one added on the page and not saved yet.
+    $trows = [];
+    foreach ($form['types'] ?: [['id' => 0, 'label' => '', 'label_en' => '']] as $i => $t) {
+        $trows[] = $t + ['key' => ''];
+        if ($trows[$i]['key'] === '') $trows[$i]['key'] = (int) ($t['id'] ?? 0) > 0 ? 't' . (int) $t['id'] : 'n' . $i;
+    }
+    // Removed types keep their name on the rows that already have them.
+    $removed_types = [];
+    foreach ($form['id'] ? campaign_expense_types(get_pdo(), (int) $form['id'], true) : [] as $t) {
+        if ($t['removed']) $removed_types['t' . $t['id']] = $t['label'] . ' (махнат)';
+    }
+  ?>
   <div style="<?= $card ?>">
     <h2 style="margin:0 0 .3rem;font-size:1.05rem;">Разходи, въведени ръчно</h2>
-    <p style="margin:0 0 1rem;font-size:.85rem;color:#64748b;">Показват се в „Виж разходите“ на страницата на кампанията, заедно с възстановените разходи на доброволци, отбелязани с тази кампания. Празните редове не се запазват.</p>
+    <p id="expHelp" style="margin:0 0 1rem;font-size:.85rem;color:#64748b;">Показват се в „Виж разходите“ на страницата на кампанията, заедно с възстановените разходи на доброволци, отбелязани с тази кампания. Изберете вид за всеки разход — списъкът идва от „Видове разходи“ по-долу. „За какво“ е по желание. Празните редове не се запазват.</p>
     <div id="expRows">
-      <?php $rows = $form['expenses'] ?: [['date' => '', 'label' => '', 'label_en' => '', 'amount' => '']];
-      foreach ($rows as $i => $r): $uid = 'exp' . $i; ?>
+      <?php $rows = $form['expenses'] ?: [['date' => '', 'label' => '', 'label_en' => '', 'amount' => '', 'type' => '', 'old' => false]];
+      foreach ($rows as $i => $r): $uid = 'exp' . $i; $rtype = (string) ($r['type'] ?? ''); $missing = $rtype === '' && !empty($r['old']); ?>
       <div class="exp-row" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:.5rem;align-items:start;padding:.6rem 0;border-bottom:1px solid #f1f5f9;">
+        <input type="hidden" name="exp_old[]" value="<?= !empty($r['old']) ? '1' : '' ?>">
         <div><label style="<?= $lbl ?>font-size:.8rem;" for="<?= $uid ?>d">Дата</label><input id="<?= $uid ?>d" type="date" name="exp_date[]" value="<?= h((string) $r['date']) ?>" style="<?= $inp ?>"></div>
+        <div><label style="<?= $lbl ?>font-size:.8rem;" for="<?= $uid ?>t">Вид</label><select id="<?= $uid ?>t" name="exp_type[]" data-exp-type style="<?= $inp ?><?= $missing ? 'border:2px solid #b45309;' : '' ?>">
+          <option value=""<?= $rtype === '' ? ' selected' : '' ?>>— изберете вид —</option>
+          <?php foreach ($trows as $t): if (trim((string) $t['label']) === '') continue; ?><option value="<?= h($t['key']) ?>"<?= $rtype === $t['key'] ? ' selected' : '' ?>><?= h(trim((string) $t['label'])) ?></option><?php endforeach; ?>
+          <?php if (isset($removed_types[$rtype])): ?><option value="<?= h($rtype) ?>" selected data-removed><?= h($removed_types[$rtype]) ?></option><?php endif; ?>
+        </select></div>
         <div><label style="<?= $lbl ?>font-size:.8rem;" for="<?= $uid ?>l">За какво (BG)</label><input id="<?= $uid ?>l" name="exp_label[]" maxlength="255" value="<?= h((string) $r['label']) ?>" style="<?= $inp ?>"></div>
         <div><label style="<?= $lbl ?>font-size:.8rem;" for="<?= $uid ?>e">За какво (EN)</label><input id="<?= $uid ?>e" name="exp_label_en[]" maxlength="255" data-translate-from="<?= $uid ?>l" value="<?= h((string) $r['label_en']) ?>" style="<?= $inp ?>"></div>
         <div><label style="<?= $lbl ?>font-size:.8rem;" for="<?= $uid ?>a">Сума (€)</label><input id="<?= $uid ?>a" name="exp_amount[]" inputmode="decimal" value="<?= h((string) $r['amount']) ?>" style="<?= $inp ?>"></div>
-        <div><button type="button" class="btn-link" onclick="this.closest('.exp-row').remove()" style="color:#b91c1c;">Махни реда</button></div>
+        <div><button type="button" class="btn-link" onclick="this.closest('.exp-row').remove()" style="color:#b91c1c;min-height:44px;">Махни реда</button></div>
       </div>
       <?php endforeach; ?>
     </div>
@@ -292,15 +326,15 @@ require_once $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/admin-header.php';
 
   <section id="expense-types" aria-labelledby="typesHead" style="<?= $card ?>">
     <h2 id="typesHead" style="margin:0 0 .3rem;font-size:1.05rem;">Видове разходи</h2>
-    <p id="typesHelp" style="margin:0 0 1rem;font-size:.85rem;color:#64748b;">Списъкът, от който избирате вида на всеки разход на доброволец, платен от тази кампания (напр. транспорт, храна, лична карта, глоба). Видът се показва и в „Виж разходите“ на страницата на кампанията. Подредбата тук е подредбата в списъка. Ако махнете вид, който вече е използван, старите разходи запазват името си.</p>
+    <p id="typesHelp" style="margin:0 0 1rem;font-size:.85rem;color:#64748b;">Списъкът, от който избирате вида на всеки разход по кампанията — въведен ръчно по-горе или на доброволец, платен от тази кампания (напр. транспорт, храна, лична карта, глоба). Видът се показва и в „Виж разходите“ на страницата на кампанията. Подредбата тук е подредбата в списъка. Ако махнете вид, който вече е използван, старите разходи запазват името си.</p>
     <?php if (!$form['types']): ?>
-    <p id="typesEmpty" style="margin:0 0 1rem;padding:.75rem 1rem;border:1px solid #f59e0b;border-left:4px solid #b45309;border-radius:6px;background:#fffbeb;color:#78350f;font-size:.9rem;">⚠ Кампанията още няма видове разходи. Добавете поне един — без тях разходите на доброволци, платени от тази кампания, не могат да се попълват.</p>
+    <p id="typesEmpty" style="margin:0 0 1rem;padding:.75rem 1rem;border:1px solid #f59e0b;border-left:4px solid #b45309;border-radius:6px;background:#fffbeb;color:#78350f;font-size:.9rem;">⚠ Кампанията още няма видове разходи. Добавете поне един — без тях не могат да се въвеждат разходи по кампанията, нито да се попълват разходите на доброволци, платени от нея.</p>
     <?php endif; ?>
     <ol id="typeRows" style="list-style:none;margin:0;padding:0;">
-      <?php $trows = $form['types'] ?: [['id' => 0, 'label' => '', 'label_en' => '']];
-      foreach ($trows as $i => $t): $uid = 'typ' . $i; ?>
+      <?php foreach ($trows as $i => $t): $uid = 'typ' . $i; ?>
       <li class="type-row" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:.5rem;align-items:start;padding:.6rem 0;border-bottom:1px solid #f1f5f9;">
         <input type="hidden" name="type_id[]" value="<?= (int) ($t['id'] ?? 0) ?: '' ?>">
+        <input type="hidden" name="type_key[]" value="<?= h($t['key']) ?>">
         <div><label style="<?= $lbl ?>font-size:.8rem;" for="<?= $uid ?>l">Вид (BG)</label><input id="<?= $uid ?>l" name="type_label[]" maxlength="<?= CAMPAIGN_EXPENSE_TYPE_MAX ?>" value="<?= h((string) $t['label']) ?>" style="<?= $inp ?>"></div>
         <div><label style="<?= $lbl ?>font-size:.8rem;" for="<?= $uid ?>e">Вид (EN)</label><input id="<?= $uid ?>e" name="type_label_en[]" maxlength="<?= CAMPAIGN_EXPENSE_TYPE_MAX ?>" data-translate-from="<?= $uid ?>l" value="<?= h((string) $t['label_en']) ?>" style="<?= $inp ?>"></div>
         <div style="display:flex;flex-wrap:wrap;gap:.25rem;align-items:center;margin-top:1.4rem;">
@@ -505,9 +539,33 @@ require_once $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/admin-header.php';
 })();
 
 // Expense types: add, remove and move rows; the order on the page is the saved order.
+// Every expense row's „Вид“ list follows them as they are typed, before the campaign is saved.
 (function () {
   var list = document.getElementById('typeRows'), status = document.getElementById('typesStatus');
   var n = 1000;
+  // Returns how many expense rows lost their type (it was taken off the list).
+  function syncExpenseTypes() {
+    var opts = [];
+    list.querySelectorAll('.type-row').forEach(function (row) {
+      var l = row.querySelector('input[name="type_label[]"]').value.trim();
+      var k = row.querySelector('input[name="type_key[]"]').value;
+      if (l && k) opts.push([k, l]);
+    });
+    var cleared = 0;
+    document.querySelectorAll('select[data-exp-type]').forEach(function (sel) {
+      var cur = sel.value;
+      var removed = sel.querySelector('option[data-removed]');
+      while (sel.options.length > 1) sel.remove(1);
+      opts.forEach(function (o) { sel.add(new Option(o[1], o[0])); });
+      if (removed) sel.add(removed);
+      sel.value = cur;
+      if (sel.value !== cur) { sel.value = ''; cleared++; }
+    });
+    return cleared;
+  }
+  list.addEventListener('input', function (e) {
+    if (e.target.matches('input[name="type_label[]"]')) syncExpenseTypes();
+  });
   function label(row) { return row.querySelector('input[name="type_label[]"]').value.trim() || 'празен ред'; }
   function say(text) { status.textContent = ''; setTimeout(function () { status.textContent = text; }, 50); }
   function blank() {
@@ -515,6 +573,7 @@ require_once $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/admin-header.php';
     var row = tpl.cloneNode(true);
     var uid = 'typ' + (n++);
     row.querySelectorAll('input').forEach(function (i) { i.value = ''; });
+    row.querySelector('input[name="type_key[]"]').value = 'n' + n;   // a new type, until it is saved
     row.querySelectorAll('[id]').forEach(function (el) { el.id = uid + el.id.slice(-1); });
     row.querySelectorAll('label[for]').forEach(function (el) { el.htmlFor = uid + el.htmlFor.slice(-1); });
     var en = row.querySelector('[data-translate-from]');
@@ -537,14 +596,16 @@ require_once $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/admin-header.php';
       var next = row.nextElementSibling || row.previousElementSibling;
       if (!next) { next = blank(); list.appendChild(next); }   // always one row to type into
       row.remove();
+      var cleared = syncExpenseTypes();
       (next.querySelector('[data-type-remove]') || document.getElementById('addTypeRow')).focus();
-      say('„' + name + '“ е махнат. Запазете кампанията.');
+      say('„' + name + '“ е махнат. ' + (cleared ? 'Разходи без вид: ' + cleared + ' — изберете им нов вид. ' : '') + 'Запазете кампанията.');
       return;
     }
     var dir = btn.getAttribute('data-type-move');
     if (dir === '-1' && row.previousElementSibling) list.insertBefore(row, row.previousElementSibling);
     else if (dir === '1' && row.nextElementSibling) list.insertBefore(row.nextElementSibling, row);
     else return;
+    syncExpenseTypes();
     btn.focus();
     var pos = Array.prototype.indexOf.call(list.children, row) + 1;
     say('„' + label(row) + '“ е ' + pos + '. в списъка.');
@@ -566,8 +627,17 @@ require_once $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/admin-header.php';
     en.setAttribute('data-translate-from', uid + 'l');
     // The copied ✦ Translate button belongs to the first row; the footer script adds a working one.
     if (en.nextElementSibling) en.nextElementSibling.remove();
+    var sel = row.querySelector('select[data-exp-type]');
+    sel.querySelectorAll('option[data-removed]').forEach(function (o) { o.remove(); });
+    sel.value = '';
+    sel.style.cssText = row.querySelector('input[name="exp_date[]"]').style.cssText;
     rows.appendChild(row);
-    row.querySelector('input').focus();
+    row.querySelector('input[name="exp_date[]"]').focus();
+  });
+  // A row waiting for its type loses the warning border once one is picked.
+  document.getElementById('expRows').addEventListener('change', function (e) {
+    var sel = e.target.closest('select[data-exp-type]');
+    if (sel && sel.value) sel.style.cssText = sel.closest('.exp-row').querySelector('input[name="exp_date[]"]').style.cssText;
   });
 })();
 </script>

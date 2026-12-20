@@ -56,6 +56,16 @@ function campaign_expense_type_is_active(PDO $pdo, int $typeId, int $campaignId)
     return (bool) $st->fetchColumn();
 }
 
+/**
+ * A type's key on the campaign form: "t<id>" for a saved type, "n<number>" for
+ * one added on the page and not saved yet. An expense row names its type by
+ * this key, so it can pick a type added in the same save. Anything else is ''.
+ */
+function campaign_expense_type_key_clean(mixed $key): string
+{
+    return is_string($key) && preg_match('/^[tn][0-9]{1,9}$/', $key) ? $key : '';
+}
+
 /** The type rows from the campaign form (parallel type_* arrays), in the order shown. */
 function campaign_expense_types_from_post(array $post): array
 {
@@ -63,6 +73,7 @@ function campaign_expense_types_from_post(array $post): array
     foreach ((array) ($post['type_label'] ?? []) as $i => $label) {
         $rows[] = [
             'id'       => (int) ($post['type_id'][$i] ?? 0),
+            'key'      => campaign_expense_type_key_clean($post['type_key'][$i] ?? ''),
             'label'    => (string) $label,
             'label_en' => (string) ($post['type_label_en'][$i] ?? ''),
         ];
@@ -75,7 +86,7 @@ function campaign_expense_types_from_post(array $post): array
  * name, a name that is too long or one that repeats another stops the save
  * with a message naming the row (1-based).
  *
- * @return list<array{id:int, label:string, label_en:string}>
+ * @return list<array{id:int, key:string, label:string, label_en:string}>
  */
 function campaign_expense_types_clean(array $rows): array
 {
@@ -93,7 +104,8 @@ function campaign_expense_types_clean(array $rows): array
         $key = mb_strtolower($label);
         if (isset($seen[$key])) throw new InvalidArgumentException("Вид разход, ред $n: „{$label}“ вече го има в списъка.");
         $seen[$key] = true;
-        $out[] = ['id' => max(0, (int) ($r['id'] ?? 0)), 'label' => $label, 'label_en' => $en];
+        $out[] = ['id' => max(0, (int) ($r['id'] ?? 0)), 'key' => campaign_expense_type_key_clean($r['key'] ?? ''),
+                  'label' => $label, 'label_en' => $en];
     }
     return $out;
 }
@@ -101,11 +113,17 @@ function campaign_expense_types_clean(array $rows): array
 /**
  * Save a campaign's types as listed: existing ones are renamed and reordered
  * (an id that isn't this campaign's is treated as a new type), new ones added,
- * and the ones left out removed — hidden when an expense uses them, so it keeps
- * its name, deleted otherwise. Then untyped expenses of the campaign get a
- * matching type where there is one.
+ * and the ones left out removed — hidden when an expense uses them (a volunteer
+ * expense, a hand-typed one, or one of $keepIds the caller is about to save),
+ * so it keeps its name, deleted otherwise. Then untyped volunteer expenses of
+ * the campaign get a matching type where there is one.
+ *
+ * Returns each row's form key (see campaign_expense_type_key_clean) => its id.
+ *
+ * @param list<int> $keepIds
+ * @return array<string,int>
  */
-function campaign_expense_types_save(PDO $pdo, int $campaignId, array $rows): void
+function campaign_expense_types_save(PDO $pdo, int $campaignId, array $rows, array $keepIds = []): array
 {
     $rows = campaign_expense_types_clean($rows);
     $own  = [];
@@ -117,21 +135,27 @@ function campaign_expense_types_save(PDO $pdo, int $campaignId, array $rows): vo
         $upd = $pdo->prepare('UPDATE campaign_expense_types SET label = ?, label_en = ?, sort_order = ?, removed_at = NULL WHERE id = ? AND campaign_id = ?');
         $ins = $pdo->prepare('INSERT INTO campaign_expense_types (campaign_id, label, label_en, sort_order) VALUES (?, ?, ?, ?)');
         $kept = [];
+        $keys = [];
         foreach ($rows as $i => $r) {
             if ($r['id'] > 0 && isset($own[$r['id']]) && !isset($kept[$r['id']])) {
                 $upd->execute([$r['label'], $r['label_en'], $i + 1, $r['id'], $campaignId]);
                 $kept[$r['id']] = true;
+                $newId = $r['id'];
             } else {
                 $ins->execute([$campaignId, $r['label'], $r['label_en'], $i + 1]);
+                $newId = (int) $pdo->lastInsertId();
             }
+            if ($r['key'] !== '') $keys[$r['key']] = $newId;
         }
-        $used = $pdo->prepare('SELECT 1 FROM volunteer_expenses WHERE expense_type_id = ? LIMIT 1');
+        $keep = array_flip(array_map('intval', $keepIds));
+        $used = $pdo->prepare('SELECT 1 FROM volunteer_expenses WHERE expense_type_id = ?
+                               UNION ALL SELECT 1 FROM campaign_expenses WHERE expense_type_id = ? LIMIT 1');
         $hide = $pdo->prepare('UPDATE campaign_expense_types SET removed_at = NOW() WHERE id = ? AND removed_at IS NULL');
         $del  = $pdo->prepare('DELETE FROM campaign_expense_types WHERE id = ?');
         foreach ($own as $id => $t) {
             if (isset($kept[$id])) continue;
-            $used->execute([$id]);
-            if ($used->fetchColumn()) $hide->execute([$id]); else $del->execute([$id]);
+            $used->execute([$id, $id]);
+            if (isset($keep[$id]) || $used->fetchColumn()) $hide->execute([$id]); else $del->execute([$id]);
         }
         if ($began) $pdo->commit();
     } catch (Throwable $e) {
@@ -139,6 +163,7 @@ function campaign_expense_types_save(PDO $pdo, int $campaignId, array $rows): vo
         throw $e;
     }
     volunteer_expenses_match_types($pdo, $campaignId);
+    return $keys;
 }
 
 /** The hint on a row as words: an old fixed code becomes its Bulgarian name. */

@@ -142,8 +142,9 @@ final class CampaignAdminTest extends TestCase
         $r = run_admin_page('admin/campaigns.php', [
             'action' => 'save', 'id' => '', 'slug' => $slug, 'title' => 'Летен лагер', 'title_en' => 'Summer camp',
             'text' => '<p>Текст</p>', 'text_en' => '', 'image' => '', 'goal_eur' => '1500', 'end_date' => '', 'status' => 'active',
-            'exp_date' => ['2026-11-01', '', '2026-11-03'], 'exp_label' => ['Автобус', '', 'Храна'],
-            'exp_label_en' => ['Bus', '', ''], 'exp_amount' => ['200', '', '45,50'],
+            'type_id' => [''], 'type_key' => ['n0'], 'type_label' => ['Лагер'], 'type_label_en' => ['Camp'],
+            'exp_date' => ['2026-11-01', '', '2026-11-03'], 'exp_type' => ['n0', '', 'n0'], 'exp_old' => ['', '', ''],
+            'exp_label' => ['Автобус', '', 'Храна'], 'exp_label_en' => ['Bus', '', ''], 'exp_amount' => ['200', '', '45,50'],
         ]);
         $this->assertSame(302, $r['status']);
         $c = campaign_by_slug($slug);

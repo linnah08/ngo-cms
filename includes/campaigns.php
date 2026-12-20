@@ -308,13 +308,21 @@ function campaign_public_expenses(int $id): array
     $pdo  = get_pdo();
     $rows = [];
 
-    $stmt = $pdo->prepare('SELECT expense_date, label, label_en, amount FROM campaign_expenses WHERE campaign_id = ?');
+    // Hand-typed: „Вид — бележка“, or whichever of the two the row has.
+    $stmt = $pdo->prepare('SELECT e.expense_date, e.label, e.label_en, e.amount, t.label AS type_label, t.label_en AS type_label_en
+                             FROM campaign_expenses e
+                             LEFT JOIN campaign_expense_types t ON t.id = e.expense_type_id
+                            WHERE e.campaign_id = ?');
     $stmt->execute([$id]);
     foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $r) {
+        $note_bg = (string) $r['label'];
+        $note_en = (string) $r['label_en'] !== '' ? (string) $r['label_en'] : $note_bg;
+        $type_bg = (string) ($r['type_label'] ?? '');
+        $type_en = (string) ($r['type_label_en'] ?? '') !== '' ? (string) $r['type_label_en'] : $type_bg;
         $rows[] = [
             'date'     => (string) $r['expense_date'],
-            'label_bg' => (string) $r['label'],
-            'label_en' => (string) ($r['label_en'] !== '' ? $r['label_en'] : $r['label']),
+            'label_bg' => implode(' — ', array_filter([$type_bg, $note_bg], 'strlen')),
+            'label_en' => implode(' — ', array_filter([$type_en, $note_en], 'strlen')),
             'amount'   => round((float) $r['amount'], 2),
         ];
     }
@@ -456,9 +464,16 @@ function campaign_valid_date(string $d): bool
  * The hand-typed expense rows, checked: empty rows are left out, a row that is
  * only partly right stops the save with a message naming the row (1-based).
  *
- * @return list<array{date:string, label:string, label_en:string, amount:float}>
+ * With $typeKeys (the campaign form: the keys of the types that can be picked,
+ * see campaign_expense_type_key_clean) each row needs one of them as 'type',
+ * except a row saved before rows had types ('old'). A row with a type may
+ * leave its note (label) empty; one without a type needs it. Without
+ * $typeKeys a row may carry its type as 'type_id'.
+ *
+ * @param array<string,mixed>|null $typeKeys key => anything
+ * @return list<array{date:string, label:string, label_en:string, amount:float, type:string, type_id:?int}>
  */
-function campaign_expenses_clean(array $rows): array
+function campaign_expenses_clean(array $rows, ?array $typeKeys = null): array
 {
     $out = [];
     foreach (array_values($rows) as $i => $r) {
@@ -466,22 +481,34 @@ function campaign_expenses_clean(array $rows): array
         $label  = trim((string) ($r['label'] ?? ''));
         $en     = trim((string) ($r['label_en'] ?? ''));
         $amount = trim(str_replace([',', ' '], ['.', ''], (string) ($r['amount'] ?? '')));
-        if ($date === '' && $label === '' && $en === '' && $amount === '') continue;
+        $type   = (string) ($r['type'] ?? '');
+        $typeId = (int) ($r['type_id'] ?? 0) ?: null;
+        if ($date === '' && $label === '' && $en === '' && $amount === '' && $type === '') continue;
         $n = $i + 1;
         if (!campaign_valid_date($date)) throw new InvalidArgumentException("Разход, ред $n: въведи вярна дата.");
-        if ($label === '') throw new InvalidArgumentException("Разход, ред $n: напиши за какво е разходът.");
+        if ($typeKeys !== null) {
+            $typeId = null;
+            if ($type !== '' && !array_key_exists($type, $typeKeys)) $type = '';
+            if ($type === '' && empty($r['old'])) {
+                throw new InvalidArgumentException($typeKeys
+                    ? "Разход, ред $n: изберете вид."
+                    : "Разход, ред $n: изберете вид — първо добавете видове в „Видове разходи“ по-долу.");
+            }
+        }
+        if ($label === '' && $type === '' && $typeId === null) throw new InvalidArgumentException("Разход, ред $n: напиши за какво е разходът.");
         $v = is_numeric($amount) ? (float) $amount : 0.0;
         if (!is_finite($v) || $v <= 0 || $v > CAMPAIGN_MAX_EXPENSE) throw new InvalidArgumentException("Разход, ред $n: сумата трябва да е над 0 € и под 1 милион €.");
-        $out[] = ['date' => $date, 'label' => mb_substr($label, 0, 255), 'label_en' => mb_substr($en, 0, 255), 'amount' => round($v, 2)];
+        $out[] = ['date' => $date, 'label' => mb_substr($label, 0, 255), 'label_en' => mb_substr($en, 0, 255), 'amount' => round($v, 2),
+                  'type' => $type, 'type_id' => $typeId];
     }
     return $out;
 }
 
 /**
- * Replace a campaign's hand-typed expense rows. Rows without a date, label or a
- * positive amount are skipped (empty rows left in the form).
+ * Replace a campaign's hand-typed expense rows. Empty rows are skipped; a bad
+ * one throws (see campaign_expenses_clean). A row's type is its 'type_id'.
  *
- * @param list<array{date?:string, label?:string, label_en?:string, amount?:mixed}> $rows
+ * @param list<array{date?:string, label?:string, label_en?:string, amount?:mixed, type_id?:?int}> $rows
  */
 function campaign_expenses_replace(int $campaignId, array $rows): void
 {
@@ -489,9 +516,9 @@ function campaign_expenses_replace(int $campaignId, array $rows): void
     $pdo->beginTransaction();
     try {
         $pdo->prepare('DELETE FROM campaign_expenses WHERE campaign_id = ?')->execute([$campaignId]);
-        $ins = $pdo->prepare('INSERT INTO campaign_expenses (campaign_id, expense_date, label, label_en, amount) VALUES (?,?,?,?,?)');
+        $ins = $pdo->prepare('INSERT INTO campaign_expenses (campaign_id, expense_date, label, label_en, amount, expense_type_id) VALUES (?,?,?,?,?,?)');
         foreach (campaign_expenses_clean($rows) as $r) {
-            $ins->execute([$campaignId, $r['date'], $r['label'], $r['label_en'], $r['amount']]);
+            $ins->execute([$campaignId, $r['date'], $r['label'], $r['label_en'], $r['amount'], $r['type_id']]);
         }
         $pdo->commit();
     } catch (Throwable $e) {
@@ -611,6 +638,8 @@ function campaign_expense_rows_from_post(array $post): array
             'label'    => (string) ($post['exp_label'][$i] ?? ''),
             'label_en' => (string) ($post['exp_label_en'][$i] ?? ''),
             'amount'   => str_replace([',', ' '], ['.', ''], (string) ($post['exp_amount'][$i] ?? '')),
+            'type'     => campaign_expense_type_key_clean($post['exp_type'][$i] ?? ''),
+            'old'      => ($post['exp_old'][$i] ?? '') === '1',
         ];
     }
     return $rows;
