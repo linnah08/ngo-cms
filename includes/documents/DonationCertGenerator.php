@@ -1,5 +1,6 @@
 <?php
 require_once __DIR__ . '/DocumentGenerator.php';
+require_once dirname(__DIR__) . '/order_lines.php';
 
 class DonationCertGenerator extends DocumentGenerator {
 
@@ -41,7 +42,7 @@ class DonationCertGenerator extends DocumentGenerator {
         $recipient  = '';
         foreach ($items as $item) {
             if (($item['type'] ?? '') === 'donation') {
-                $don_amount += (float) ($item['amount_eur'] ?? 0);
+                $don_amount += order_line_amount($item);
                 if (!$recipient) $recipient = $item['recipient'] ?? '';
             }
         }

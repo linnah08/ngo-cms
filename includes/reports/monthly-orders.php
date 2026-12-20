@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once dirname(__DIR__) . '/order_lines.php';
+
 /** Bulgarian labels for the CSV payment-status column. */
 const MONTHLY_REPORT_STATUS_LABELS = [
     'paid'     => 'Платена',
@@ -98,8 +100,8 @@ function monthly_report_order_lines_detailed(array $order): array
         }
     }
 
-    // Sum donation line amounts per recipient. Amount lives in amount_eur
-    // (standalone donations) or subtotal_eur (shop add-on); a line without a
+    // Sum donation line amounts per recipient (order_line_amount(): old lines
+    // keep only price × quantity); a line without a
     // known recipient belongs to the default one.
     $donation_by_recipient = [];
     foreach ($items as $item) {
@@ -107,7 +109,7 @@ function monthly_report_order_lines_detailed(array $order): array
             continue;
         }
         $recipient = donation_line_recipient($item);
-        $amount    = (float) ($item['amount_eur'] ?? $item['subtotal_eur'] ?? 0);
+        $amount    = order_line_amount($item);
         $donation_by_recipient[$recipient] = ($donation_by_recipient[$recipient] ?? 0.0) + $amount;
     }
     $donation_total = array_sum($donation_by_recipient);

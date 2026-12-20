@@ -9,6 +9,8 @@
  * detection. Those live here so they can be unit-tested; the page keeps the I/O.
  */
 
+require_once __DIR__ . '/order_lines.php';
+
 /**
  * Decode a pledge's stored ticket_path into a list of relative PDF paths.
  * The column holds either a JSON array of paths or a single bare path.
@@ -37,7 +39,7 @@ function order_has_donation(string $type, array $items): bool {
 function order_donation_amount(array $items, float $order_total): float {
     $sum = 0.0;
     foreach ($items as $i) {
-        if (($i['type'] ?? '') === 'donation') $sum += (float)($i['amount_eur'] ?? 0);
+        if (($i['type'] ?? '') === 'donation') $sum += order_line_amount($i);
     }
     return $sum > 0 ? $sum : $order_total;
 }

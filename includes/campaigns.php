@@ -14,6 +14,7 @@
 
 require_once dirname(__DIR__) . '/admin/includes/db.php';
 require_once __DIR__ . '/volunteers.php';
+require_once __DIR__ . '/order_lines.php';
 
 const CAMPAIGN_MAX_GOAL    = 99999999.0;   // DECIMAL(10,2)
 const CAMPAIGN_MAX_EXPENSE = 999999.0;
@@ -195,7 +196,7 @@ function order_campaign_share(array $order, int $id): ?float
         $per_line = true;
         if (($line['type'] ?? '') === 'donation' && is_numeric($line['campaign_id']) && (int) $line['campaign_id'] === $id) {
             $found = true;
-            $sum  += (float) ($line['amount_eur'] ?? $line['subtotal_eur'] ?? 0);
+            $sum  += order_line_amount($line);
         }
     }
     if ($per_line) return $found ? round($sum, 2) : null;

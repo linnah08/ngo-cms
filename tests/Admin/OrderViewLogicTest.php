@@ -83,6 +83,21 @@ final class OrderViewLogicTest extends TestCase
 
     // ── order_donation_amount ────────────────────────────────────────────────
 
+    public function testOrderLineAmountReadsEveryWayALineWasStored(): void
+    {
+        $this->assertSame(12.5, order_line_amount(['amount_eur' => 12.5, 'price_eur' => 99]));
+        $this->assertSame(40.0, order_line_amount(['subtotal_eur' => 40, 'price_eur' => 10, 'quantity' => 3]));
+        $this->assertSame(70.0, order_line_amount(['price_eur' => 10, 'quantity' => 7]), 'old line: price × quantity');
+        $this->assertSame(10.0, order_line_amount(['price_eur' => 10]), 'no quantity = one');
+        $this->assertSame(0.0, order_line_amount(['name' => 'x']));
+    }
+
+    public function testAnOldMixedOrderCertifiesOnlyItsDonationLine(): void
+    {
+        $items = [['quantity' => 3, 'price_eur' => 3], ['quantity' => 7, 'price_eur' => 10, 'type' => 'donation']];
+        $this->assertSame(70.0, order_donation_amount($items, 79.0), 'not the whole order total');
+    }
+
     public function testDonationAmountFallsBackToOrderTotalWhenNoDonationItems(): void
     {
         // Dedicated donation orders store the amount as the order total, not a

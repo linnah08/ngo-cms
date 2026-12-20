@@ -80,6 +80,22 @@ final class MonthlyReportOrderLinesTest extends TestCase
         $this->assertEqualsWithDelta(55.00, array_sum(array_column($lines, 'amount')), 0.001, 'Rows must reconcile to total_eur');
     }
 
+    public function testAnOldDonationLineWithOnlyPriceAndQuantityIsNotZero(): void
+    {
+        // Before April 2026 a line kept only price_eur × quantity: 3 × 3 products + 7 × 10 donation.
+        $lines = monthly_report_order_lines([
+            'type' => 'physical', 'total_eur' => 79.00,
+            'items' => json_encode([
+                ['name' => 'Мартеница', 'quantity' => 3, 'price_eur' => 3],
+                ['name' => 'Дарение', 'quantity' => 7, 'price_eur' => 10, 'type' => 'donation'],
+            ]),
+        ]);
+        $this->assertSame([
+            ['label' => 'Покупка', 'amount' => 9.00],
+            ['label' => 'Дарение', 'amount' => 70.00],
+        ], $lines);
+    }
+
     public function testDonationAddOnAmountFromSubtotal(): void
     {
         $lines = monthly_report_order_lines([
