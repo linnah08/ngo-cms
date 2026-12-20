@@ -369,20 +369,22 @@ require_once $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/admin-header.php';
         <?php endforeach; ?>
       </div>
     </fieldset>
-    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:1rem;">
-      <div><label for="bd_name" style="<?= $lbl ?>"><span id="bd_name_lbl"><?= $bd_values['type'] === 'company' ? 'Име на фирмата' : 'Име на дарителя' ?></span> <span style="font-weight:400;color:#64748b;">— задължително</span></label>
+    <?php /* Same label / box / error rows across the grid as the campaign form above, so a label that
+             wraps onto two lines ("Име на дарителя — задължително") doesn't drop its box below the others. */ ?>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:0 1rem;margin-bottom:-1rem;">
+      <div style="<?= $cell ?>"><label for="bd_name" style="<?= $lbl ?>"><span id="bd_name_lbl"><?= $bd_values['type'] === 'company' ? 'Име на фирмата' : 'Име на дарителя' ?></span> <span style="font-weight:400;color:#64748b;">— задължително</span></label>
         <input id="bd_name" name="bd_name" maxlength="150" autocomplete="off" value="<?= h($bd_values['name']) ?>" style="<?= $bd_inp('bd_name') . $bd_ro_css ?>"<?= $bd_err('bd_name') ?><?= $bd_ro ?>><?= $bd_errp('bd_name') ?></div>
-      <div><label for="bd_amount" style="<?= $lbl ?>">Сума (€) <span style="font-weight:400;color:#64748b;">— задължително</span></label>
+      <div style="<?= $cell ?>"><label for="bd_amount" style="<?= $lbl ?>">Сума (€) <span style="font-weight:400;color:#64748b;">— задължително</span></label>
         <input id="bd_amount" name="bd_amount" inputmode="decimal" value="<?= h($bd_values['amount']) ?>" style="<?= $bd_inp('bd_amount') . $bd_ro_css ?>"<?= $bd_err('bd_amount') ?><?= $bd_ro ?>><?= $bd_errp('bd_amount') ?></div>
-      <div><label for="bd_date" style="<?= $lbl ?>">Дата на превода</label>
+      <div style="<?= $cell ?>"><label for="bd_date" style="<?= $lbl ?>">Дата на превода</label>
         <input id="bd_date" type="date" name="bd_date" max="<?= date('Y-m-d') ?>" value="<?= h($bd_values['date']) ?>" style="<?= $bd_inp('bd_date') . $bd_ro_css ?>"<?= $bd_err('bd_date') ?><?= $bd_ro ?>><?= $bd_errp('bd_date') ?></div>
-      <div><label for="bd_email" style="<?= $lbl ?>">Имейл <span style="font-weight:400;color:#64748b;">— по желание</span></label>
+      <div style="<?= $cell ?>"><label for="bd_email" style="<?= $lbl ?>">Имейл <span style="font-weight:400;color:#64748b;">— по желание</span></label>
         <input id="bd_email" type="email" name="bd_email" maxlength="150" autocomplete="off" value="<?= h($bd_values['email']) ?>" style="<?= $bd_inp('bd_email') ?>"<?= $bd_err('bd_email') ?>><?= $bd_errp('bd_email') ?></div>
     </div>
-    <div id="bd_company" style="display:<?= $bd_values['type'] === 'company' ? 'grid' : 'none' ?>;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:1rem;margin-top:1rem;">
-      <div><label for="bd_eik" style="<?= $lbl ?>">ЕИК / БУЛСТАТ <span style="font-weight:400;color:#64748b;">— задължително за фирма</span></label>
+    <div id="bd_company" style="display:<?= $bd_values['type'] === 'company' ? 'grid' : 'none' ?>;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:0 1rem;margin:1rem 0 -1rem;">
+      <div style="<?= $cell ?>"><label for="bd_eik" style="<?= $lbl ?>">ЕИК / БУЛСТАТ <span style="font-weight:400;color:#64748b;">— задължително за фирма</span></label>
         <input id="bd_eik" name="bd_eik" inputmode="numeric" maxlength="20" value="<?= h($bd_values['eik']) ?>" style="<?= $bd_inp('bd_eik') . $bd_ro_css ?>"<?= $bd_err('bd_eik') ?><?= $bd_ro ?>><?= $bd_errp('bd_eik') ?></div>
-      <div><label for="bd_mol" style="<?= $lbl ?>">МОЛ <span style="font-weight:400;color:#64748b;">— по желание</span></label>
+      <div style="<?= $cell ?>"><label for="bd_mol" style="<?= $lbl ?>">МОЛ <span style="font-weight:400;color:#64748b;">— по желание</span></label>
         <input id="bd_mol" name="bd_mol" maxlength="150" value="<?= h($bd_values['mol']) ?>" style="<?= $bd_inp('bd_mol') . $bd_ro_css ?>"<?= $bd_err('bd_mol') ?><?= $bd_ro ?>><?= $bd_errp('bd_mol') ?></div>
     </div>
     <div style="margin-top:1rem;"><label for="bd_note" style="<?= $lbl ?>">Бележка <span style="font-weight:400;color:#64748b;">— по желание, напр. основание на превода</span></label>

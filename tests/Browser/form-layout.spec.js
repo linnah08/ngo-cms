@@ -168,4 +168,16 @@ for (const width of [1440, 1180, 900]) test.describe(`campaign form at ${width}p
     await expect(page.locator('#campaignForm')).toBeVisible();
     await expectTidy(page, '/admin/campaigns.php?new=1');
   });
+
+  // An existing campaign also has the bank-transfer form, whose first label
+  // ("Име на дарителя — задължително") wraps the same way.
+  test('forms line up on a campaign with the bank-transfer form', async ({ page }) => {
+    const res = await page.goto('/admin/campaigns.php?new=1');
+    if (res?.status() === 404) test.skip(true, 'the campaign module is off on this site');
+    const id = Number(php(`echo (int) get_pdo()->query('SELECT MIN(id) FROM campaigns')->fetchColumn();`));
+    test.skip(!id, 'no campaign to open');
+    await page.goto(`/admin/campaigns.php?edit=${id}`);
+    await expect(page.locator('#bd_name')).toBeVisible();
+    await expectTidy(page, `/admin/campaigns.php?edit=${id}`);
+  });
 });
