@@ -72,10 +72,18 @@ final class CampaignDonationTest extends TestCase
         $this->assertSame(['campaign' => null, 'notice' => ''], $pick);
     }
 
+    public function testSlugFromPost(): void
+    {
+        $this->assertSame('za-pokriv', donation_campaign_slug_from_post(['donation_recipient' => 'campaign:za-pokriv']));
+        $this->assertSame('old-tab', donation_campaign_slug_from_post(['donation_recipient' => 'foundation', 'campaign' => 'old-tab']));
+        $this->assertSame('', donation_campaign_slug_from_post(['donation_recipient' => 'foundation']));
+        $this->assertSame('', donation_campaign_slug_from_post(['donation_recipient' => ['x'], 'campaign' => ['y']]));
+    }
+
     public function testCheckoutStoresCampaignId(): void
     {
         $src = (string) file_get_contents($_SERVER['DOCUMENT_ROOT'] . '/donation/checkout.php');
-        $this->assertStringContainsString('donation_campaign_from_request($_POST', $src);
+        $this->assertStringContainsString("donation_campaign_from_request(['campaign' => donation_campaign_slug_from_post(\$_POST)]", $src);
         $this->assertMatchesRegularExpression('/invoice_data,consents,campaign_id\)/', $src);
     }
 
@@ -91,17 +99,34 @@ final class CampaignDonationTest extends TestCase
     }
 
     #[RunInSeparateProcess]
-    public function testFormShowsOpenCampaignAndHidesRecipientChoice(): void
+    public function testFormPreselectsCampaignFromButton(): void
     {
         $c = $this->campaign('active');
         try {
             $html = $this->renderForm($c['slug']);
-            $this->assertStringContainsString('<input type="hidden" name="campaign" value="' . $c['slug'] . '">', $html);
-            $this->assertStringContainsString('Даряваш за:', $html);
-            $this->assertStringContainsString('<strong>За покрив</strong>', $html);
-            $this->assertStringNotContainsString('name="donation_recipient"', $html);
+            $this->assertMatchesRegularExpression('/value="campaign:' . $c['slug'] . '"\s+checked/', $html);
+            $this->assertStringContainsString('За покрив', $html);
+            $this->assertStringContainsString('href="' . campaign_path($c, 'bg') . '"', $html);
+            $this->assertStringNotContainsString('name="campaign"', $html, 'the list replaces the hidden field');
         } finally {
             get_pdo()->prepare('DELETE FROM campaigns WHERE id = ?')->execute([$c['id']]);
+        }
+    }
+
+    #[RunInSeparateProcess]
+    public function testFormListsOnlyOpenCampaigns(): void
+    {
+        $open  = $this->campaign('active');
+        $ended = $this->campaign('active', '2020-01-01');
+        $draft = $this->campaign('draft');
+        try {
+            $html = $this->renderForm('');
+            $this->assertStringContainsString('value="campaign:' . $open['slug'] . '"', $html);
+            $this->assertDoesNotMatchRegularExpression('/value="campaign:' . $open['slug'] . '"\s+checked/', $html);
+            $this->assertStringNotContainsString($ended['slug'], $html);
+            $this->assertStringNotContainsString($draft['slug'], $html);
+        } finally {
+            foreach ([$open, $ended, $draft] as $c) get_pdo()->prepare('DELETE FROM campaigns WHERE id = ?')->execute([$c['id']]);
         }
     }
 

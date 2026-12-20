@@ -151,6 +151,29 @@ function donation_form_state(): array {
 }
 
 /**
+ * The campaigns a donor can pick in the donation form's recipient list: the
+ * open ones, newest first. Empty with the campaign module off.
+ */
+function donation_open_campaigns(): array {
+    if (!feature_enabled('campaign')) return [];
+    require_once __DIR__ . '/campaigns.php';
+    return array_values(array_filter(campaigns_all('active'), 'campaign_is_open'));
+}
+
+/**
+ * The campaign slug a donation form posted: a "campaign:<slug>" pick in the
+ * recipient list, else the older hidden `campaign` field (forms still open in
+ * a tab from before the list). '' when neither — checked by
+ * donation_campaign_from_request().
+ */
+function donation_campaign_slug_from_post(array $post): string {
+    $r = $post['donation_recipient'] ?? '';
+    if (is_string($r) && str_starts_with($r, 'campaign:')) return substr($r, 9);
+    $c = $post['campaign'] ?? '';
+    return is_string($c) ? $c : '';
+}
+
+/**
  * The campaign a donation is for, from the form (?campaign=<slug> on the page,
  * a hidden `campaign` field on the POST). Only the slug is read, then checked:
  * a campaign that has ended, is a draft or doesn't exist is not tagged, and

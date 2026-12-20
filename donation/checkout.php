@@ -33,9 +33,10 @@ $name      = trim($_POST['donor_name']           ?? '');
 $email     = trim($_POST['donor_email']          ?? '');
 $message   = trim($_POST['donation_message']     ?? '');
 $recipient = donation_recipient_clean($_POST['donation_recipient'] ?? null);   // only asked when the site has several
-// A campaign's „Дари“ button: the donation fills that campaign's progress bar
-// and goes to the organisation itself (no recipient choice).
-$campaign_pick = donation_campaign_from_request($_POST, $order_lang);
+// A campaign picked in the recipient list ("campaign:<slug>", also what its
+// „Дари“ button preselects): the donation fills that campaign's progress bar
+// and goes to the organisation itself.
+$campaign_pick = donation_campaign_from_request(['campaign' => donation_campaign_slug_from_post($_POST)], $order_lang);
 $campaign_id   = $campaign_pick['campaign'] ? (int) $campaign_pick['campaign']['id'] : null;
 if ($campaign_id !== null) $recipient = donation_recipient_default();
 $donor_type = in_array($_POST['donor_type'] ?? '', ['individual', 'company'], true)
