@@ -404,6 +404,10 @@ $rec_gift = ($rec_last['gift'] ?? '') === 'writeoff' ? 'writeoff' : 'sample';
 $page_head_extra = '<style>
 .dist-page input[type=number],.dist-page input[type=date],.dist-page input[type=email],.dist-page select{padding:.5rem .75rem;border:1px solid #6b7280;border-radius:6px;font-size:.9rem;font-family:inherit;background:#fff;min-height:44px;box-sizing:border-box;}
 .dist-page .admin-form-grid input[type=text]{border-color:#6b7280;min-height:44px;box-sizing:border-box;}
+/* A label that wraps onto two lines (a long hint, a narrow column) must not push its box below the
+   others in the row: every box sits at the bottom of its equal-height grid cell. Only here, because
+   other pages put a Translate button under some boxes, which this would push out of line. */
+.dist-page .admin-form-grid label>input,.dist-page .admin-form-grid label>select,.dist-page .admin-form-grid label>textarea{margin-top:auto;}
 .dist-page input:focus-visible,.dist-page select:focus-visible,.dist-page button:focus-visible,.dist-page a:focus-visible{outline:3px solid #1b998b;outline-offset:2px;}
 .dist-page .dist-hint{font-size:.8rem;font-weight:400;color:#4b5563;}
 /* Single-row forms: the site-wide label margin pushed the fields above the button, and the variant picker came unstyled. */
