@@ -355,6 +355,7 @@ final class SharedStockTest extends TestCase
         $item  = "product_variants:$home_variant";
         $this->assertSame([$item => 248], $serve(['items' => [$item, "product_variants:$other"], 'from' => '2026-01-01', 'to' => '2026-12-31'])['body']['produced']);
         $this->assertSame([$item => 255], $serve(['items' => [$item], 'from' => '2026-01-01'])['body']['produced'], 'no end date: until today and on');
+        $this->assertSame(['2026-01-01' => 198, '2026-12-31' => 50], $serve(['items' => [$item, "product_variants:$other"], 'from' => '2026-01-01', 'to' => '2026-12-31'])['body']['days'], 'the days, only for the items asked about');
         foreach ([['from' => ''], ['from' => '2026-02-31'], ['from' => '2026-05-01', 'to' => '2026-04-01'], ['from' => "2026-01-01' OR 1=1"]] as $bad) {
             $this->assertSame(400, $serve(['items' => [$item]] + $bad)['status']);
         }
@@ -372,6 +373,7 @@ final class SharedStockTest extends TestCase
         $this->batch($home, $v2, 30, '2026-04-01');
 
         $this->assertSame(50, shared_stock_produced('2026-01-01', '2026-12-31'));
+        $this->assertSame(['2026-03-01' => 20, '2026-04-01' => 30], shared_stock_produced_days('2026-01-01', '2026-12-31'));
     }
 
     public function testUnitsMadeAreAskedForOnceAnHourAndTheLastAnswerStaysWhenTheHomeSiteIsDown(): void
@@ -386,10 +388,11 @@ final class SharedStockTest extends TestCase
         $this->assertSame(40, shared_stock_produced('2026-01-01', '2027-12-31'), 'the hour-old answer is reused');
         $this->assertCount(1, array_filter(SharedStockLoopback::$sent, fn($r) => $r['action'] === 'produced'));
 
-        $key = (string) self::$pdo->query("SELECT `key` FROM settings WHERE `key` LIKE 'shared_stock_produced\\_%' ORDER BY updated_at DESC LIMIT 1")->fetchColumn();
+        $key = 'shared_stock_produced_' . substr(sha1(shared_stock_config()['client'] . '|2026-01-01|2027-12-31'), 0, 16);   // this range's saved answer
         setting_set($key, json_encode(['at' => time() - 7200, 'units' => 40]));
         SharedStockLoopback::down();
         $this->assertSame(40, shared_stock_produced('2026-01-01', '2027-12-31'), 'down: the last answer');
+        $this->assertNull(shared_stock_produced_days('2026-01-01', '2027-12-31'), 'an answer saved before the days were sent has none');
 
         SharedStockLoopback::setUp(variants: [array_key_first(shared_stock_config()['variants']) => $home_variant]);
         SharedStockLoopback::down();

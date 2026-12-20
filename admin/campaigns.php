@@ -322,7 +322,7 @@ require_once $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/admin-header.php';
 </form>
 
 <?php if ($form['id']):
-    $bd_rows  = campaign_bank_donations(get_pdo(), (int) $form['id']);
+    $cd_rows  = campaign_donation_list((int) $form['id']);
     if ($bd_edit === null && isset($_GET['bd_edit'])) {
         $bd_edit = campaign_bank_donation_get(get_pdo(), (int) $form['id'], (int) $_GET['bd_edit']);
         if ($bd_edit !== null) $bd_values = $bd_edit;
@@ -412,36 +412,52 @@ require_once $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/admin-header.php';
   });
   </script>
 
-  <?php if ($bd_rows): ?>
-  <div style="overflow-x:auto;margin-top:1.5rem;">
-  <table style="width:100%;border-collapse:collapse;font-size:.92rem;">
-    <caption style="text-align:left;font-weight:600;padding:0 0 .5rem;">Въведени дарения (<?= count($bd_rows) ?>)</caption>
+</section>
+
+<section id="campaign-donations" aria-labelledby="campDonHead" style="<?= $card ?>">
+  <h2 id="campDonHead" style="margin:0 0 .3rem;font-size:1.05rem;">Всичко събрано по кампанията</h2>
+  <?php if (!$cd_rows): ?>
+  <p style="margin:0;font-size:.9rem;color:#64748b;">Още няма платени дарения за тази кампания.</p>
+  <?php else: $cd_total = round(array_sum(array_column($cd_rows, 'amount')), 2); ?>
+  <p style="margin:0 0 1rem;font-size:.85rem;color:#64748b;">Платените дарения онлайн и въведените ръчно, най-новите отгоре. Само ръчно въведените може да се променят оттук.</p>
+  <div style="overflow-x:auto;">
+  <table style="position:relative;width:100%;border-collapse:collapse;font-size:.92rem;"><!-- relative: the screen-reader-only labels stay inside, not widening the page on a phone -->
+    <caption class="sr-only">Всичко събрано по кампанията (<?= count($cd_rows) ?>)</caption>
     <thead><tr style="text-align:left;border-bottom:2px solid #e2e8f0;">
       <th scope="col" style="padding:.5rem;">Дата</th>
       <th scope="col" style="padding:.5rem;">Дарител</th>
-      <th scope="col" style="padding:.5rem;">Сума</th>
+      <th scope="col" style="padding:.5rem;">Вид</th>
+      <th scope="col" style="padding:.5rem;text-align:right;">Сума</th>
       <th scope="col" style="padding:.5rem;">Сертификат</th>
       <th scope="col" style="padding:.5rem;"><span class="sr-only">Действия</span></th>
     </tr></thead>
     <tbody>
-    <?php foreach ($bd_rows as $r): ?>
+    <?php foreach ($cd_rows as $r): $bank = $r['kind'] === 'bank'; ?>
       <tr style="border-bottom:1px solid #f1f5f9;">
-        <td style="padding:.5rem;white-space:nowrap;"><?= h(date('d.m.Y', strtotime($r['created_at']))) ?></td>
-        <td style="padding:.5rem;"><a href="/admin/order-view.php?id=<?= (int) $r['id'] ?>"><?= h($r['customer_name']) ?></a>
-          <?php if ($r['note'] !== ''): ?><div style="font-size:.8rem;color:#64748b;"><?= h($r['note']) ?></div><?php endif; ?></td>
-        <td style="padding:.5rem;white-space:nowrap;"><?= h(format_eur((float) $r['total_eur'])) ?></td>
-        <td style="padding:.5rem;"><?= $r['cert_number'] ? '✓ № ' . h($r['cert_number']) : ($r['donation_cert_not_needed_at'] ? 'Не е нужен' : 'Още няма') ?></td>
+        <td style="padding:.5rem;white-space:nowrap;"><?= h(date('d.m.Y', strtotime($r['date']))) ?></td>
+        <td style="padding:.5rem;"><?php if ($r['order_id']): ?><a href="/admin/order-view.php?id=<?= (int) $r['order_id'] ?>"><?= h($r['name']) ?></a><?php else: ?><?= h($r['name']) ?><?php endif; ?>
+          <?php if (($r['note'] ?? '') !== ''): ?><div style="font-size:.8rem;color:#64748b;"><?= h($r['note']) ?></div><?php endif; ?></td>
+        <td style="padding:.5rem;"><?= h(campaign_donation_kind_label($r['kind'])) ?></td>
+        <td style="padding:.5rem;white-space:nowrap;text-align:right;"><?= h(format_eur((float) $r['amount'])) ?></td>
+        <td style="padding:.5rem;"><?= $r['cert_number'] ? '✓ № ' . h($r['cert_number']) : ($r['cert_not_needed'] ? 'Не е нужен' : ($bank ? 'Още няма' : '—')) ?></td>
         <td style="padding:.5rem;white-space:nowrap;">
-          <a href="/admin/campaigns.php?edit=<?= (int) $form['id'] ?>&amp;bd_edit=<?= (int) $r['id'] ?>#bank-donations"
-             aria-label="Редактирай дарението от <?= h($r['customer_name']) ?>">Редактирай</a>
+          <?php if ($bank): ?>
+          <a href="/admin/campaigns.php?edit=<?= (int) $form['id'] ?>&amp;bd_edit=<?= (int) $r['order_id'] ?>#bank-donations"
+             aria-label="Редактирай дарението от <?= h($r['name']) ?>">Редактирай</a>
           <?php if (!$r['cert_number']): ?> ·
-          <button type="button" class="btn-link" style="color:#b91c1c;" data-bd-delete="<?= (int) $r['id'] ?>"
-                  data-label="<?= h($r['customer_name'] . ', ' . format_eur((float) $r['total_eur'])) ?>">Изтрий</button>
+          <button type="button" class="btn-link" style="color:#b91c1c;" data-bd-delete="<?= (int) $r['order_id'] ?>"
+                  data-label="<?= h($r['name'] . ', ' . format_eur((float) $r['amount'])) ?>">Изтрий</button>
+          <?php endif; ?>
           <?php endif; ?>
         </td>
       </tr>
     <?php endforeach; ?>
     </tbody>
+    <tfoot><tr style="border-top:2px solid #e2e8f0;font-weight:600;">
+      <th scope="row" colspan="3" style="padding:.5rem;text-align:left;">Общо (<?= count($cd_rows) ?>)</th>
+      <td style="padding:.5rem;white-space:nowrap;text-align:right;"><?= h(format_eur($cd_total)) ?></td>
+      <td colspan="2"></td>
+    </tr></tfoot>
   </table>
   </div>
   <form id="form-bd-delete" method="post" style="display:none;">

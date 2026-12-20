@@ -188,6 +188,32 @@ final class CampaignBankDonationTest extends TestCase
         $this->assertSame('ref 1', $rows[0]['note']);
     }
 
+    public function testTheCampaignListHasEveryPaidDonationOnlineAndByBankNewestFirst(): void
+    {
+        $cid   = $this->campaign();
+        $other = $this->campaign();
+        $bank  = $this->add($cid, ['bd_amount' => '40', 'bd_date' => '2026-11-01', 'bd_note' => 'ref 7']);
+        $pdo   = get_pdo();
+        $order = function (string $status, array $items, ?int $campaign, string $at) use ($pdo): int {
+            $pdo->prepare("INSERT INTO orders (order_number,type,status,customer_name,customer_email,items,subtotal_eur,shipping_eur,total_eur,payment_method,payment_status,campaign_id,created_at)
+                           VALUES (?, 'donation', 'new', 'Онлайн дарител', 'o@example.org', ?, 30, 0, 30, 'card', ?, ?, ?)")
+                ->execute([generate_order_number(), json_encode($items), $status, $campaign, $at]);
+            return self::$orderIds[] = (int) $pdo->lastInsertId();
+        };
+        // One payment split over two campaigns: only this campaign's part is listed.
+        $split = $order('paid', [['type' => 'donation', 'amount_eur' => 20, 'campaign_id' => $cid], ['type' => 'donation', 'amount_eur' => 10, 'campaign_id' => $other]], null, '2026-12-05 10:00:00');
+        $order('pending', [['type' => 'donation', 'amount_eur' => 30, 'campaign_id' => $cid]], null, '2026-12-06 10:00:00');   // not paid
+
+        $rows = campaign_donation_list($cid);
+        $this->assertSame([$split, $bank], array_column($rows, 'order_id'));
+        $this->assertSame(['online', 'bank'], array_column($rows, 'kind'));
+        $this->assertSame([20.0, 40.0], array_column($rows, 'amount'));
+        $this->assertSame('ref 7', $rows[1]['note']);
+        $this->assertSame(campaign_raised($cid), array_sum(array_column($rows, 'amount')), 'the list adds up to the raised amount');
+        $this->assertSame('Банков превод', campaign_donation_kind_label('bank'));
+        $this->assertSame([], campaign_donation_list($this->campaign()));
+    }
+
     public function testDeleteRemovesItFromTheTotal(): void
     {
         $cid = $this->campaign();

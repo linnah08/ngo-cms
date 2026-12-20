@@ -229,6 +229,65 @@ function campaign_raised(int $id): float
     return round(array_sum(array_column(campaign_orders($id), 'campaign_share')), 2);
 }
 
+/**
+ * Every paid donation counted towards the campaign, newest first, for its
+ * admin page: online payments and the bank transfers typed in by hand. Each row:
+ * date (Y-m-d H:i:s), name, kind ('online' | 'bank'), amount (this campaign's
+ * part of the payment), order_id, and for a bank transfer the fields its
+ * Редактирай / Изтрий need (note, cert_number, cert_not_needed).
+ *
+ * @return list<array{date:string, name:string, kind:string, amount:float, order_id:?int, note:string, cert_number:?string, cert_not_needed:bool}>
+ */
+function campaign_donation_list(int $id): array
+{
+    $pdo    = get_pdo();
+    $orders = campaign_orders($id);
+    if (!$orders) return [];
+    $ids  = array_map(fn($o) => (int) $o['id'], $orders);
+    $in   = implode(',', array_fill(0, count($ids), '?'));
+    $more = $pdo->prepare("SELECT o.id, o.type, o.customer_name, o.created_at, o.invoice_data, o.donation_cert_not_needed_at,
+                                  d.formatted_number AS cert_number
+                             FROM orders o
+                             LEFT JOIN documents d ON d.order_id = o.id AND d.type = 'donation_cert'
+                            WHERE o.id IN ($in)");
+    $more->execute($ids);
+    $info = [];
+    foreach ($more->fetchAll(PDO::FETCH_ASSOC) as $r) $info[(int) $r['id']] = $r;
+
+    require_once __DIR__ . '/campaign_bank_donations.php';
+    $rows = [];
+    foreach ($orders as $o) {
+        $r = $info[(int) $o['id']] ?? null;
+        if ($r === null) continue;
+        $bank = order_is_manual_donation($r);
+        $inv  = json_decode((string) $r['invoice_data'], true) ?: [];
+        $rows[] = [
+            'date'            => (string) $r['created_at'],
+            'name'            => (string) $r['customer_name'],
+            'kind'            => $bank ? 'bank' : 'online',
+            'amount'          => (float) $o['campaign_share'],
+            'order_id'        => (int) $o['id'],
+            'note'            => $bank ? (string) ($inv['note'] ?? '') : '',
+            'cert_number'     => $r['cert_number'] !== null ? (string) $r['cert_number'] : null,
+            'cert_not_needed' => !empty($r['donation_cert_not_needed_at']),
+        ];
+    }
+    return campaign_donation_list_sort($rows);
+}
+
+/** The „Вид“ column of campaign_donation_list() rows, in plain words. */
+function campaign_donation_kind_label(string $kind): string
+{
+    return ['online' => 'Онлайн', 'bank' => 'Банков превод'][$kind] ?? $kind;
+}
+
+/** Newest first; on the same moment, the higher order first. */
+function campaign_donation_list_sort(array $rows): array
+{
+    usort($rows, fn($a, $b) => [$b['date'], $b['order_id'] ?? 0] <=> [$a['date'], $a['order_id'] ?? 0]);
+    return $rows;
+}
+
 /** Who receives the campaign's donations: its recipient, else the site's default one. */
 function campaign_recipient(array $c): string
 {

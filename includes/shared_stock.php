@@ -327,6 +327,25 @@ const SHARED_STOCK_PRODUCED_EVERY = 3600;  // seconds a "units made" answer is r
  */
 function shared_stock_produced(string $from, ?string $to = null): ?int
 {
+    $a = _shared_stock_produced_answer($from, $to);
+    return $a === null ? null : $a['units'];
+}
+
+/**
+ * The same units, day by day: ['Y-m-d' => units], oldest first, one entry per
+ * day something was made. Null when shared stock isn't set up, the home site has
+ * never answered, or it is too old to say the days (only the total).
+ *
+ * @return array<string,int>|null
+ */
+function shared_stock_produced_days(string $from, ?string $to = null): ?array
+{
+    return _shared_stock_produced_answer($from, $to)['days'] ?? null;
+}
+
+/** @return array{units:int, days:?array<string,int>}|null */
+function _shared_stock_produced_answer(string $from, ?string $to): ?array
+{
     $c = shared_stock_config();
     if (!$c || (!$c['variants'] && !$c['products'])) return null;
     if (!function_exists('setting_get')) require_once __DIR__ . '/settings.php';
@@ -334,22 +353,32 @@ function shared_stock_produced(string $from, ?string $to = null): ?int
     $key    = 'shared_stock_produced_' . substr(sha1($c['client'] . '|' . $from . '|' . ($to ?? '')), 0, 16);
     $cached = json_decode((string) setting_get($key, ''), true);
     $have   = is_array($cached) && isset($cached['at'], $cached['units']);
-    if ($have && time() - (int) $cached['at'] < SHARED_STOCK_PRODUCED_EVERY) return (int) $cached['units'];
+    $last   = $have ? ['units' => (int) $cached['units'], 'days' => is_array($cached['days'] ?? null) ? array_map('intval', $cached['days']) : null] : null;
+    if ($have && time() - (int) $cached['at'] < SHARED_STOCK_PRODUCED_EVERY) return $last;
 
     $items = [];
     foreach ([$c['variants'], $c['products']] as $map) {
         foreach ($map as $home) $items[$home['table'] . ':' . $home['id']] = true;
     }
     try {
-        $body  = ['items' => array_keys($items), 'from' => $from] + ($to !== null ? ['to' => $to] : []);
-        $units = array_sum(array_map('intval', (array) (shared_stock_request('produced', $body)['produced'] ?? [])));
+        $body   = ['items' => array_keys($items), 'from' => $from] + ($to !== null ? ['to' => $to] : []);
+        $answer = shared_stock_request('produced', $body);
+        $units  = array_sum(array_map('intval', (array) ($answer['produced'] ?? [])));
+        $days   = null;
+        if (isset($answer['days']) && is_array($answer['days'])) {
+            $days = [];
+            foreach ($answer['days'] as $day => $n) {
+                if (preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) $day) && (int) $n > 0) $days[(string) $day] = (int) $n;
+            }
+            ksort($days);
+        }
     } catch (Throwable $e) {
         _shared_stock_unreachable($e, 'could not be reached, so the units made there are the last ones seen here.');
-        if ($have) setting_set($key, json_encode(['at' => time(), 'units' => (int) $cached['units']]));   // don't ask on every page view while it's down
-        return $have ? (int) $cached['units'] : null;
+        if ($have) setting_set($key, json_encode(['at' => time()] + $last));   // don't ask on every page view while it's down
+        return $last;
     }
-    setting_set($key, json_encode(['at' => time(), 'units' => $units]));
-    return $units;
+    setting_set($key, json_encode(['at' => time(), 'units' => $units, 'days' => $days]));
+    return ['units' => $units, 'days' => $days];
 }
 
 /** Log and alert, without the other site's wording reaching any page. */
@@ -590,7 +619,8 @@ function shared_stock_serve(PDO $pdo, string $client, array $req): array
 
 /**
  * How many units of each item were made (distribution batches) from one date
- * to another, both included. A product item counts all its variants' batches.
+ * to another, both included, and on which days ('days': date => units over all
+ * the items asked for). A product item counts all its variants' batches.
  * Without the distribution tables nothing was made.
  */
 function _shared_stock_serve_produced(PDO $pdo, array $allowed, array $req): array
@@ -601,21 +631,28 @@ function _shared_stock_serve_produced(PDO $pdo, array $allowed, array $req): arr
     if (!$date($from) || ($to !== '' && (!$date($to) || $to < $from))) return ['status' => 400, 'body' => ['error' => 'bad dates']];
 
     $produced = [];
+    $days     = [];
     foreach (array_slice((array) ($req['items'] ?? []), 0, 200) as $item) {
         $item = (string) $item;
         $p = shared_stock_parse_item($item);
         if (!$p || !isset($allowed[$item])) continue;
         $col = $p[0] === 'products' ? 'product_id' : 'variant_id';
         try {
-            $stmt = $pdo->prepare("SELECT COALESCE(SUM(quantity), 0) FROM distribution_batches
-                                    WHERE $col = ? AND produced_on >= ?" . ($to !== '' ? ' AND produced_on <= ?' : ''));
+            $stmt = $pdo->prepare("SELECT produced_on, SUM(quantity) FROM distribution_batches
+                                    WHERE $col = ? AND produced_on >= ?" . ($to !== '' ? ' AND produced_on <= ?' : '') . '
+                                    GROUP BY produced_on');
             $stmt->execute($to !== '' ? [$p[1], $from, $to] : [$p[1], $from]);
-            $produced[$item] = (int) $stmt->fetchColumn();
+            $produced[$item] = 0;
+            foreach ($stmt->fetchAll(PDO::FETCH_KEY_PAIR) as $day => $n) {
+                $produced[$item] += (int) $n;
+                $days[$day] = ($days[$day] ?? 0) + (int) $n;
+            }
         } catch (PDOException) {
             $produced[$item] = 0;   // no distribution module here
         }
     }
-    return ['status' => 200, 'body' => ['produced' => $produced]];
+    ksort($days);
+    return ['status' => 200, 'body' => ['produced' => $produced, 'days' => $days]];
 }
 
 function _shared_stock_serve_undo(PDO $pdo, string $client, string $ref): array
