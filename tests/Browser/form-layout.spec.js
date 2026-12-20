@@ -156,3 +156,16 @@ for (const width of [1280, 1024]) test.describe(`admin at ${width}px`, () => {
     }
   });
 });
+
+// The campaign form's first label ("Заглавие (BG) — задължително") wraps onto two lines at
+// these widths but not at 1280 or 1024, which once dropped its box below its neighbours'.
+for (const width of [1440, 1180, 900]) test.describe(`campaign form at ${width}px`, () => {
+  test.use({ storageState: AUTH_FILE, viewport: { width, height: 800 } });
+
+  test('forms line up on the campaign form', async ({ page }) => {
+    const res = await page.goto('/admin/campaigns.php?new=1');
+    if (res?.status() === 404) test.skip(true, 'the campaign module is off on this site');
+    await expect(page.locator('#campaignForm')).toBeVisible();
+    await expectTidy(page, '/admin/campaigns.php?new=1');
+  });
+});

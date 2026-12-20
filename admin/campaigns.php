@@ -209,23 +209,26 @@ require_once $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/admin-header.php';
   <input type="hidden" name="id" value="<?= $form['id'] ? (int) $form['id'] : '' ?>">
 
   <div style="<?= $card ?>">
-    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:1rem;">
-      <div><label for="title" style="<?= $lbl ?>">Заглавие (BG) <span style="font-weight:400;color:#64748b;">— задължително</span></label>
+    <?php /* Each field is label / box / hint, and the three share rows across the grid (subgrid), so
+             the boxes line up even when one label wraps onto two lines and its neighbours' don't. */
+          $cell = 'display:grid;grid-template-rows:subgrid;grid-row:span 3;align-items:start;align-content:start;padding-bottom:1rem;'; ?>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:0 1rem;margin-bottom:-1rem;">
+      <div style="<?= $cell ?>"><label for="title" style="<?= $lbl ?>">Заглавие (BG) <span style="font-weight:400;color:#64748b;">— задължително</span></label>
         <input id="title" name="title" required value="<?= h((string) $form['title']) ?>" style="<?= $inp ?>"></div>
-      <div><label for="title_en" style="<?= $lbl ?>">Заглавие (EN) <span style="font-weight:400;color:#64748b;">— по желание</span></label>
+      <div style="<?= $cell ?>"><label for="title_en" style="<?= $lbl ?>">Заглавие (EN) <span style="font-weight:400;color:#64748b;">— по желание</span></label>
         <input id="title_en" name="title_en" data-translate-from="title" value="<?= h((string) $form['title_en']) ?>" style="<?= $inp ?>"></div>
-      <div><label for="slug" style="<?= $lbl ?>">Адрес на страницата</label>
+      <div style="<?= $cell ?>"><label for="slug" style="<?= $lbl ?>">Адрес на страницата</label>
         <div style="display:flex;align-items:center;gap:.25rem;"><span style="color:#64748b;white-space:nowrap;">/kampanii/</span>
         <input id="slug" name="slug" required pattern="[a-z0-9\-]{2,80}" value="<?= h((string) $form['slug']) ?>" style="<?= $inp ?>" aria-describedby="slugHelp"></div>
         <p id="slugHelp" style="margin:.3rem 0 0;font-size:.8rem;color:#64748b;">Попълва се сам от заглавието. Малки латински букви, цифри и тирета.</p></div>
-      <div><label for="status" style="<?= $lbl ?>">Състояние</label>
+      <div style="<?= $cell ?>"><label for="status" style="<?= $lbl ?>">Състояние</label>
         <select id="status" name="status" style="<?= $inp ?>">
           <?php foreach (CAMPAIGN_STATUSES as $k => $l): ?><option value="<?= $k ?>"<?= $form['status'] === $k ? ' selected' : '' ?>><?= h($l) ?></option><?php endforeach; ?>
         </select>
         <p style="margin:.3rem 0 0;font-size:.8rem;color:#64748b;">„Чернова“ не се вижда на сайта. „Активна“ приема дарения. „Завършена“ се вижда, но без бутон „Дари“.</p></div>
-      <div><label for="goal_eur" style="<?= $lbl ?>">Цел (€)</label>
+      <div style="<?= $cell ?>"><label for="goal_eur" style="<?= $lbl ?>">Цел (€)</label>
         <input id="goal_eur" name="goal_eur" required inputmode="decimal" value="<?= h((string) $form['goal_eur']) ?>" style="<?= $inp ?>"></div>
-      <div><label for="end_date" style="<?= $lbl ?>">Крайна дата <span style="font-weight:400;color:#64748b;">— по желание</span></label>
+      <div style="<?= $cell ?>"><label for="end_date" style="<?= $lbl ?>">Крайна дата <span style="font-weight:400;color:#64748b;">— по желание</span></label>
         <input id="end_date" type="date" name="end_date" value="<?= h((string) $form['end_date']) ?>" style="<?= $inp ?>">
         <p style="margin:.3rem 0 0;font-size:.8rem;color:#64748b;">След тази дата кампанията спира да приема дарения.</p></div>
     </div>
