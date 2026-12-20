@@ -37,8 +37,10 @@ final class SharedStockTest extends TestCase
             $in = implode(',', array_fill(0, count(self::$order_ids), '?'));
             self::$pdo->prepare("DELETE FROM orders WHERE id IN ($in)")->execute(self::$order_ids);
         }
+        self::$pdo->exec("DELETE FROM settings WHERE `key` LIKE 'shared_stock_produced\\_%'");
         if (self::$product_ids) {
             $in = implode(',', array_fill(0, count(self::$product_ids), '?'));
+            self::$pdo->prepare("DELETE FROM distribution_batches WHERE product_id IN ($in)")->execute(self::$product_ids);
             self::$pdo->prepare("DELETE FROM product_variants WHERE product_id IN ($in)")->execute(self::$product_ids);
             self::$pdo->prepare("DELETE FROM products WHERE id IN ($in)")->execute(self::$product_ids);
         }
@@ -329,5 +331,68 @@ final class SharedStockTest extends TestCase
         $this->assertTrue(shared_stock_after_edit(self::$pdo, $product, $before));
         $this->assertSame(13, $this->stock('product_variants', $home), 'the sale made meanwhile is kept');
         $this->assertSame(13, $this->stock('product_variants', $local));
+    }
+
+    private function batch(int $product_id, ?int $variant_id, int $qty, string $on): void
+    {
+        self::$pdo->prepare('INSERT INTO distribution_batches (product_id, variant_id, quantity, produced_on) VALUES (?,?,?,?)')
+            ->execute([$product_id, $variant_id, $qty, $on]);
+    }
+
+    public function testTheHomeSiteSaysHowManyUnitsWereMadeBetweenTwoDates(): void
+    {
+        $this->requireDb();
+        [, , $home_variant] = $this->sharedVariant(local_stock: 0, home_stock: 0);
+        $home_product = (int) self::$pdo->query("SELECT product_id FROM product_variants WHERE id = $home_variant")->fetchColumn();
+        $other = $this->variant($home_product, 0);
+        $this->batch($home_product, $home_variant, 100, '2025-12-31');   // before
+        $this->batch($home_product, $home_variant, 198, '2026-01-01');
+        $this->batch($home_product, $home_variant, 50, '2026-12-31');
+        $this->batch($home_product, $home_variant, 7, '2027-01-01');     // after
+        $this->batch($home_product, $other, 30, '2026-06-01');           // a variant not shared
+
+        $serve = fn(array $req) => shared_stock_serve(self::$pdo, SharedStockLoopback::$client, ['action' => 'produced'] + $req);
+        $item  = "product_variants:$home_variant";
+        $this->assertSame([$item => 248], $serve(['items' => [$item, "product_variants:$other"], 'from' => '2026-01-01', 'to' => '2026-12-31'])['body']['produced']);
+        $this->assertSame([$item => 255], $serve(['items' => [$item], 'from' => '2026-01-01'])['body']['produced'], 'no end date: until today and on');
+        foreach ([['from' => ''], ['from' => '2026-02-31'], ['from' => '2026-05-01', 'to' => '2026-04-01'], ['from' => "2026-01-01' OR 1=1"]] as $bad) {
+            $this->assertSame(400, $serve(['items' => [$item]] + $bad)['status']);
+        }
+    }
+
+    public function testAProductItemCountsEveryVariantsBatches(): void
+    {
+        $this->requireDb();
+        $home = $this->product();
+        $v1 = $this->variant($home, 0);
+        $v2 = $this->variant($home, 0);
+        $local = $this->product();
+        SharedStockLoopback::setUp(products: [$local => $home]);
+        $this->batch($home, $v1, 20, '2026-03-01');
+        $this->batch($home, $v2, 30, '2026-04-01');
+
+        $this->assertSame(50, shared_stock_produced('2026-01-01', '2026-12-31'));
+    }
+
+    public function testUnitsMadeAreAskedForOnceAnHourAndTheLastAnswerStaysWhenTheHomeSiteIsDown(): void
+    {
+        $this->requireDb();
+        [, , $home_variant] = $this->sharedVariant(local_stock: 0, home_stock: 0);
+        $home_product = (int) self::$pdo->query("SELECT product_id FROM product_variants WHERE id = $home_variant")->fetchColumn();
+        $this->batch($home_product, $home_variant, 40, '2026-02-01');
+
+        $this->assertSame(40, shared_stock_produced('2026-01-01', '2027-12-31'));
+        $this->batch($home_product, $home_variant, 10, '2026-03-01');
+        $this->assertSame(40, shared_stock_produced('2026-01-01', '2027-12-31'), 'the hour-old answer is reused');
+        $this->assertCount(1, array_filter(SharedStockLoopback::$sent, fn($r) => $r['action'] === 'produced'));
+
+        $key = (string) self::$pdo->query("SELECT `key` FROM settings WHERE `key` LIKE 'shared_stock_produced\\_%' ORDER BY updated_at DESC LIMIT 1")->fetchColumn();
+        setting_set($key, json_encode(['at' => time() - 7200, 'units' => 40]));
+        SharedStockLoopback::down();
+        $this->assertSame(40, shared_stock_produced('2026-01-01', '2027-12-31'), 'down: the last answer');
+
+        SharedStockLoopback::setUp(variants: [array_key_first(shared_stock_config()['variants']) => $home_variant]);
+        SharedStockLoopback::down();
+        $this->assertNull(shared_stock_produced('2026-01-01', '2027-12-31'), 'a site that never got an answer has no number');
     }
 }
