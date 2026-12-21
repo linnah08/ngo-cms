@@ -23,6 +23,7 @@ $product = [
     'description_bg' => '', 'description_en' => '',
     'price_eur' => '', 'stock' => 0, 'active' => 1, 'featured' => 0, 'image' => '',
     'type' => 'standard', 'variants' => null,
+    'variant_cards' => 0,
     'preorder_enabled' => 0, 'preorder_note_bg' => '', 'preorder_note_en' => '', 'weight_g' => null,
 ];
 if (!$is_new) {
@@ -51,6 +52,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $featured   = isset($_POST['featured']) ? 1 : 0;
     $slug_input = trim($_POST['slug']           ?? '');
     $preorder_enabled = isset($_POST['preorder_enabled']) ? 1 : 0;
+    $variant_cards    = isset($_POST['variant_cards']) ? 1 : 0;
     $preorder_note_bg = mb_substr(trim($_POST['preorder_note_bg'] ?? ''), 0, 255);
     $preorder_note_en = mb_substr(trim($_POST['preorder_note_en'] ?? ''), 0, 255);
     // Shipping weight in grams; empty = the site default from Куриери
@@ -124,12 +126,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($is_new) {
             // New products go to the end of the shop ordering.
             $next_sort = (int)$pdo->query('SELECT COALESCE(MAX(sort_order), 0) + 1 FROM products')->fetchColumn();
-            $pdo->prepare('INSERT INTO products (slug,name_bg,name_en,description_bg,description_en,price_eur,stock,active,featured,image,`type`,variants,variant_attributes,sort_order,preorder_enabled,preorder_note_bg,preorder_note_en,weight_g) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
-                ->execute([$slug_val, $name_bg, $name_en, $desc_bg, $desc_en, (float)$price, $stock, $active, $featured, $image_name, $prod_type, $variants_json, $variant_attributes_json, $next_sort, $preorder_enabled, $preorder_note_bg, $preorder_note_en, $weight_g]);
+            $pdo->prepare('INSERT INTO products (slug,name_bg,name_en,description_bg,description_en,price_eur,stock,active,featured,image,`type`,variants,variant_attributes,sort_order,preorder_enabled,preorder_note_bg,preorder_note_en,weight_g,variant_cards) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+                ->execute([$slug_val, $name_bg, $name_en, $desc_bg, $desc_en, (float)$price, $stock, $active, $featured, $image_name, $prod_type, $variants_json, $variant_attributes_json, $next_sort, $preorder_enabled, $preorder_note_bg, $preorder_note_en, $weight_g, $variant_cards]);
             $saved_id = (int)$pdo->lastInsertId();
         } else {
-            $pdo->prepare('UPDATE products SET slug=?,name_bg=?,name_en=?,description_bg=?,description_en=?,price_eur=?,stock=?,active=?,featured=?,image=?,`type`=?,variants=?,variant_attributes=?,preorder_enabled=?,preorder_note_bg=?,preorder_note_en=?,weight_g=? WHERE id=?')
-                ->execute([$slug_val, $name_bg, $name_en, $desc_bg, $desc_en, (float)$price, $stock, $active, $featured, $image_name, $prod_type, $variants_json, $variant_attributes_json, $preorder_enabled, $preorder_note_bg, $preorder_note_en, $weight_g, $id]);
+            $pdo->prepare('UPDATE products SET slug=?,name_bg=?,name_en=?,description_bg=?,description_en=?,price_eur=?,stock=?,active=?,featured=?,image=?,`type`=?,variants=?,variant_attributes=?,preorder_enabled=?,preorder_note_bg=?,preorder_note_en=?,weight_g=?,variant_cards=? WHERE id=?')
+                ->execute([$slug_val, $name_bg, $name_en, $desc_bg, $desc_en, (float)$price, $stock, $active, $featured, $image_name, $prod_type, $variants_json, $variant_attributes_json, $preorder_enabled, $preorder_note_bg, $preorder_note_en, $weight_g, $variant_cards, $id]);
             $saved_id = $id;
         }
 
@@ -195,6 +197,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         'type' => $prod_type, 'variants' => $variants_json,
         'variant_attributes' => $variant_attributes_json,
         'preorder_enabled' => $preorder_enabled,
+        'variant_cards'    => $variant_cards,
         'weight_g'         => $weight_g,
         'preorder_note_bg' => $preorder_note_bg,
         'preorder_note_en' => $preorder_note_en,
@@ -549,6 +552,17 @@ if (($product['type'] ?? '') === 'variant' && !$is_new) {
 <?php $is_variant_type = ($product['type'] ?? 'standard') === 'variant'; ?>
 <div id="productVariantsPanel" style="<?= $is_variant_type ? '' : 'display:none;' ?>margin-top:1.5rem;padding:1.25rem;border:1px solid var(--border);border-radius:var(--radius-lg);background:var(--off-white);">
   <h3 style="font-size:.95rem;font-weight:700;margin:0 0 1rem;">Варианти на продукта</h3>
+
+  <div style="margin-bottom:1.25rem;">
+    <label class="admin-checkbox" style="min-height:44px;">
+      <input type="checkbox" name="variant_cards" value="1" aria-describedby="variantCardsHelp"
+             <?= !empty($product['variant_cards']) ? 'checked' : '' ?>>
+      Показвай всеки вариант като отделна карта в магазина
+    </label>
+    <p id="variantCardsHelp" style="font-size:.82rem;color:#4b5563;margin:.35rem 0 0;line-height:1.5;">
+      В магазина и сред продуктите на началната страница всеки вариант ще има своя карта — със своята снимка, име, описание и наличност. Остава един продукт: наличностите и поръчките не се променят.
+    </p>
+  </div>
 
   <!-- Attribute dimensions -->
   <div style="margin-bottom:1.25rem;">

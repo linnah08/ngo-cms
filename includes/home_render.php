@@ -177,6 +177,7 @@ function home_context(array $doc, string $lang): array {
         $ctx['variant_images'] = $support['images'];
         $ctx['variant_stock']  = $support['stock'];
         $ctx['variant_single'] = $support['single'];
+        $ctx['featured_products'] = product_cards_expand($pdo, $ctx['featured_products']);
     }
     if (isset($on['impact']))   $ctx['impact']   = get_impact();
     if (isset($on['centres']))  $ctx['centres']  = get_centres();

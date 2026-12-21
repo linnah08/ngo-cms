@@ -708,6 +708,8 @@ $_variant_support = product_variant_support_data($pdo, $products);
 $variant_images   = $_variant_support['images'];
 $variant_stock    = $_variant_support['stock'];
 $variant_single   = $_variant_support['single'];
+// Products set to „Показвай всеки вариант като отделна карта“ get one card per variant.
+$products         = product_cards_expand($pdo, $products);
 
 $flash    = flash_get();
 require $_SERVER['DOCUMENT_ROOT'] . '/templates/header.php';

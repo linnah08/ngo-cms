@@ -34,6 +34,55 @@ function product_featured_list(PDO $pdo): array {
 }
 
 /**
+ * The cards a product list shows. A variant product with „Показвай всеки вариант
+ * като отделна карта“ on (variant_cards) and two or more active variants becomes
+ * one card per variant: the product row with that variant's name, description,
+ * photo and stock, plus `_card_variant` for templates/product-card.php (its id,
+ * stock, photo, ?v= link slug and the product's own name). Every other product
+ * stays one card. Presentation only — cart lines still name the product and the
+ * variant, as on the product page.
+ */
+function product_cards_expand(PDO $pdo, array $products): array {
+    $split_ids = array_map('intval', array_column(array_filter($products,
+        fn($p) => ($p['type'] ?? '') === 'variant' && !empty($p['variant_cards'])), 'id'));
+    if (!$split_ids) return $products;
+
+    $in   = implode(',', array_fill(0, count($split_ids), '?'));
+    $stmt = $pdo->prepare("SELECT * FROM product_variants WHERE product_id IN ($in) AND active = 1 ORDER BY sort_order, id");
+    $stmt->execute($split_ids);
+    $by_product = [];
+    foreach ($stmt->fetchAll() as $pv) $by_product[(int)$pv['product_id']][] = $pv;
+
+    $cards = [];
+    foreach ($products as $p) {
+        $variants = $by_product[(int)$p['id']] ?? [];
+        if (count($variants) < 2) { $cards[] = $p; continue; }
+        foreach ($variants as $pv) {
+            $cards[] = product_variant_card_row($p, $pv);
+        }
+    }
+    return $cards;
+}
+
+/** One variant's card row (see product_cards_expand). Empty variant texts fall back to the product's. */
+function product_variant_card_row(array $p, array $pv): array {
+    $card = $p;
+    $card['name_bg']        = trim((string)($pv['label_bg'] ?? '')) ?: $p['name_bg'];
+    $card['name_en']        = trim((string)($pv['label_en'] ?? '')) ?: ($p['name_en'] ?? '');
+    $card['description_bg'] = trim(strip_tags((string)($pv['description_bg'] ?? ''))) !== '' ? $pv['description_bg'] : $p['description_bg'];
+    $card['description_en'] = trim(strip_tags((string)($pv['description_en'] ?? ''))) !== '' ? $pv['description_en'] : ($p['description_en'] ?? '');
+    $card['_card_variant']  = [
+        'id'      => (int)$pv['id'],
+        'stock'   => (int)$pv['stock'],
+        'image'   => (string)($pv['image'] ?? ''),
+        'link'    => variant_link_slug($pv),
+        'product_name_bg' => (string)$p['name_bg'],
+        'product_name_en' => (string)($p['name_en'] ?? ''),
+    ];
+    return $card;
+}
+
+/**
  * Card-rendering support data for variant-type products in $products: each
  * product's representative image (the lowest-sorted active variant that has
  * one), its total stock across active variants, and — for products with exactly

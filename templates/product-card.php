@@ -11,6 +11,10 @@
  *                              a plain one: "Add to cart" posts that variant straight
  *                              away instead of sending the buyer to "Choose variant".
  *   $_show_admin_bar    bool   set by templates/header.php
+ *   A row from product_cards_expand() with `_card_variant` is ONE variant of a
+ *   product: its photo, stock, "Add to cart" for that variant and a link that opens
+ *   the product page on it. On-page editing and "×" are off on such a card — they
+ *   would change or hide the whole product, not the variant.
  *   $card_removable     bool   optional, default false (opt-in). The shop listing sets
  *                              this true to render the CMS "×" remove control — but that
  *                              control deactivates the product store-wide (see
@@ -26,32 +30,41 @@
  */
 $name           = h($lang === 'bg' ? $p['name_bg'] : ($p['name_en'] ?: $p['name_bg']));
 $desc           = $lang === 'bg' ? $p['description_bg'] : ($p['description_en'] ?: $p['description_bg']);
-$prod_url       = ($lang === 'bg' ? '/magazin/' : '/en/shop/') . h($p['slug']) . '/';
-$card_img       = $p['type'] === 'variant'
-    ? ($variant_images[$p['id']] ?? '')
-    : $p['image'];
+$card_variant   = $p['_card_variant'] ?? null;
+$prod_url       = ($lang === 'bg' ? '/magazin/' : '/en/shop/') . h($p['slug']) . '/'
+                . ($card_variant && $card_variant['link'] !== '' ? '?v=' . h(rawurlencode($card_variant['link'])) : '');
+$card_img       = $card_variant
+    ? ($card_variant['image'] ?: ($variant_images[$p['id']] ?? ''))
+    : ($p['type'] === 'variant' ? ($variant_images[$p['id']] ?? '') : $p['image']);
 // Only someone who manages the shop can remove a product (inline-remove.php refuses others).
-$card_removable = ($card_removable ?? false) && admin_can_manage_shop();
+$card_removable = ($card_removable ?? false) && admin_can_manage_shop() && !$card_variant;
 $card_redirect  = $card_redirect ?? 'shop';
 $variant_single = $variant_single ?? [];
 // A product with exactly one active variant has nothing to choose — treat it
-// like a plain product and add that variant directly.
-$single_vid     = $p['type'] === 'variant' ? (int)($variant_single[$p['id']] ?? 0) : 0;
+// like a plain product and add that variant directly. A variant card adds its own.
+$single_vid     = $card_variant
+    ? $card_variant['id']
+    : ($p['type'] === 'variant' ? (int)($variant_single[$p['id']] ?? 0) : 0);
+// Inline editing (name, description, photo) edits the product itself: off on a variant card.
+$card_cms       = !$card_variant;
+$card_dom_id    = $p['slug'] . ($card_variant ? '-' . ($card_variant['link'] ?: $card_variant['id']) : '');
 ?>
-<div class="card<?= $card_removable ? ' om-removable' : '' ?>" id="<?= h($p['slug']) ?>"
+<div class="card<?= $card_removable ? ' om-removable' : '' ?>" id="<?= h($card_dom_id) ?>"
      <?php if ($card_removable): ?>
      data-cms-remove-type="product"
      data-cms-remove-id="<?= $p['id'] ?>"
      <?php endif; ?>
-     data-cms-id="<?= $p['id'] ?>"
+     <?php if ($card_cms): ?>data-cms-id="<?= $p['id'] ?>"<?php endif; ?>
      onclick="if(!event.target.closest('a,button,form'))window.location='<?= $prod_url ?>'"
      style="display:flex;flex-direction:column;background:#fff;border:1px solid var(--border);border-radius:var(--radius-lg);overflow:hidden;box-shadow:0 1px 4px rgba(0,0,0,.06);cursor:pointer;">
   <!-- image -->
   <a href="<?= $prod_url ?>" tabindex="-1" aria-hidden="true" style="display:block;aspect-ratio:1;overflow:hidden;background:var(--off-white);">
     <span class="om-img-wrap"
+          <?php if ($card_cms): ?>
           data-cms-field="image"
           data-cms-section="product"
           data-cms-id="<?= $p['id'] ?>"
+          <?php endif; ?>
           style="display:block;width:100%;height:100%;position:relative;">
     <?php if ($card_img): ?>
       <img src="/assets/images/products/<?= h($card_img) ?>"
@@ -62,12 +75,20 @@ $single_vid     = $p['type'] === 'variant' ? (int)($variant_single[$p['id']] ?? 
     <?php else: ?>
       <div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;color:var(--text-muted);font-size:3rem;">🖼</div>
     <?php endif; ?>
-    <?php if ($_show_admin_bar): ?><span class="om-img-overlay">📷 Replace</span><?php endif; ?>
+    <?php if ($_show_admin_bar && $card_cms): ?><span class="om-img-overlay">📷 Replace</span><?php endif; ?>
     </span>
   </a>
 
   <!-- body -->
   <div style="padding:1.25rem 1.25rem 1.5rem;display:flex;flex-direction:column;flex:1;">
+    <?php if ($card_variant): ?>
+    <p style="font-size:.75rem;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--text-muted);margin:0 0 .25rem;">
+      <?= h($lang === 'bg' ? $card_variant['product_name_bg'] : ($card_variant['product_name_en'] ?: $card_variant['product_name_bg'])) ?>
+    </p>
+    <h3 style="font-size:1rem;font-weight:700;margin:0 0 .6rem;line-height:1.35;">
+      <a href="<?= $prod_url ?>" style="color:inherit;text-decoration:none;"><?= $name ?></a>
+    </h3>
+    <?php else: ?>
     <h3 style="font-size:1rem;font-weight:700;margin:0 0 .6rem;line-height:1.35;">
       <a href="<?= $prod_url ?>" style="color:inherit;text-decoration:none;"
          data-cms-field="name"
@@ -77,23 +98,28 @@ $single_vid     = $p['type'] === 'variant' ? (int)($variant_single[$p['id']] ?? 
          data-cms-en="<?= h($p['name_en'] ?? '') ?>"
          data-cms-id="<?= $p['id'] ?>"><?= $name ?></a>
     </h3>
+    <?php endif; ?>
 
     <?php if ($desc): ?>
     <p style="font-size:.875rem;color:var(--text-muted);line-height:1.65;margin:0 0 1rem;
               display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;"
+       <?php if ($card_cms): ?>
        data-cms-field="description"
        data-cms-section="product"
        data-cms-type="richtext"
        data-cms-bg="<?= h($p['description_bg'] ?? '') ?>"
        data-cms-en="<?= h($p['description_en'] ?? '') ?>"
-       data-cms-id="<?= $p['id'] ?>">
+       data-cms-id="<?= $p['id'] ?>"
+       <?php endif; ?>>
       <?= h(html_entity_decode(strip_tags($desc), ENT_QUOTES, 'UTF-8')) ?>
     </p>
     <?php endif; ?>
 
     <!-- stock signal -->
     <?php
-      if ($p['type'] === 'variant') {
+      if ($card_variant) {
+          $in_stock_count = $card_variant['stock'];
+      } elseif ($p['type'] === 'variant') {
           $in_stock_count = $variant_stock[$p['id']] ?? 0;
       } else {
           $in_stock_count = (int)$p['stock'];
