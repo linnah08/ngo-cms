@@ -25,13 +25,45 @@
     var tinyIds = cfg.tinyIds || [];
     var timer = null;
 
+    // Fields the draft keeps, grouped by name. A name shared by several fields —
+    // one per row, like a product's variants (pv_label_bg[]) or a campaign's
+    // expenses — is a list: the draft keeps every row's value in order and puts
+    // each back in its own row. (It once kept only the last row's value and
+    // restored it into every row: all of a product's variants got one name.)
+    function fieldsByName() {
+      var groups = {};
+      Array.from(form.elements).forEach(function (el) {
+        if (!el.name || el.type === 'file' || el.type === 'hidden' || el.type === 'radio') return;
+        (groups[el.name] = groups[el.name] || []).push(el);
+      });
+      return groups;
+    }
+
+    // A rich-text field's own editor holds its latest text.
+    function editorFor(el) {
+      return (el.id && typeof tinymce !== 'undefined') ? tinymce.get(el.id) : null;
+    }
+    function readField(el) {
+      if (el.type === 'checkbox') return el.checked;
+      var ed = editorFor(el);
+      return (ed && ed.initialized) ? ed.getContent() : el.value;
+    }
+    function writeField(el, value) {
+      if (el.type === 'checkbox') { el.checked = !!value; return; }
+      el.value = value;
+      var ed = editorFor(el);
+      if (ed && ed.initialized) ed.setContent(value);
+    }
+
     function snapshot() {
       var data = {};
+      var groups = fieldsByName();
+      Object.keys(groups).forEach(function (name) {
+        var els = groups[name];
+        data[name] = els.length > 1 ? els.map(readField) : readField(els[0]);
+      });
       Array.from(form.elements).forEach(function (el) {
-        if (!el.name || el.type === 'file' || el.type === 'hidden') return;
-        if (el.type === 'checkbox') { data[el.name] = el.checked; return; }
-        if (el.type === 'radio') { if (el.checked) data[el.name] = el.value; return; }
-        data[el.name] = el.value;
+        if (el.name && el.type === 'radio' && el.checked) data[el.name] = el.value;
       });
       tinyIds.forEach(function (id) {
         var ed = (typeof tinymce !== 'undefined') ? tinymce.get(id) : null;
@@ -167,14 +199,23 @@
     };
 
     function restore(data) {
+      var groups = fieldsByName();
       Object.keys(data).forEach(function (name) {
         if (name.indexOf('_tiny_') === 0) return;
+        var value = data[name];
+        var els = groups[name] || [];
+        if (Array.isArray(value)) {
+          // One value per row, in order — only while the rows are the ones the
+          // draft saw. Rows added or removed since: leave them as they are
+          // rather than put one row's text into another.
+          if (els.length === value.length) els.forEach(function (el, i) { writeField(el, value[i]); });
+        } else if (els.length === 1) {
+          writeField(els[0], value);
+        }
+        // A single value for several rows is a draft from before lists were kept:
+        // it holds only the last row's value, so it is not put back.
         Array.from(form.elements).forEach(function (el) {
-          if (el.name !== name) return;
-          if (el.type === 'file' || el.type === 'hidden') return;
-          if (el.type === 'checkbox') { el.checked = data[name]; return; }
-          if (el.type === 'radio')    { el.checked = (el.value === data[name]); return; }
-          el.value = data[name];
+          if (el.name === name && el.type === 'radio') el.checked = (el.value === value);
         });
       });
       tinyIds.forEach(function (id) {
