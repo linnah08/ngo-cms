@@ -2,7 +2,9 @@
 /**
  * /kampanii/ and /en/campaigns/: the campaigns as cards, open ones first, and
  * /kampanii/<slug>/ and /en/campaigns/<slug>/: one campaign — its text, a
- * progress bar, a „Дари“ button while it is open, and „Виж разходите“, the
+ * progress bar, a „Дари“ button while it is open, „Виж откъде дойдоха парите“,
+ * what came in by month (no donor names, only companies typed in to be shown),
+ * and „Виж разходите“, the
  * money spent so far (hand-typed rows plus reimbursed volunteer expenses, as
  * date, category and amount only).
  *
@@ -36,6 +38,7 @@ if ($_cp_slug !== '') {
 
     $_cp_open     = campaign_is_open($campaign);
     $_cp_raised   = campaign_raised((int) $campaign['id']);
+    $_cp_income   = campaign_income_months(campaign_donation_list((int) $campaign['id']));
     $_cp_expenses = campaign_public_expenses((int) $campaign['id']);
     $_cp_spent    = array_sum(array_column($_cp_expenses, 'amount'));
     $_cp_title    = campaign_title($campaign, $lang);
@@ -86,8 +89,31 @@ if ($_cp_slug !== '') {
       <?php // An empty text still needs somewhere to click in Edit mode. ?>
       <div class="rich-text"<?= ($GLOBALS['_show_admin_bar'] ?? false) ? ' style="min-height:3em;"' : '' ?><?= $_cp_cms('text', 'richtext') ?>><?= campaign_text_html($campaign, $lang) ?></div>
 
+      <?php // Where the money came from, by month. Company names only, and only those typed in to be shown. ?>
       <details style="margin:2rem 0 0;border:1px solid #dfe5e3;border-radius:var(--radius,8px);padding:.75rem 1rem;"<?= cms_admin($_cp_admin) ?>>
-        <summary style="cursor:pointer;font-weight:600;"><?= te('campaigns.expenses', 'Виж разходите', 'See the expenses', $lang) ?><?= $_cp_expenses ? ' (' . h(format_eur($_cp_spent)) . ')' : '' ?></summary>
+        <summary style="cursor:pointer;font-weight:600;"><?= te('campaigns.income', 'Виж откъде дойдоха парите', 'See where the money came from', $lang) ?><?= $_cp_income ? ' <span style="white-space:nowrap;">(' . h(format_eur($_cp_raised)) . ')</span>' : '' ?></summary>
+        <?php if (!$_cp_income): ?>
+        <p style="margin:.75rem 0 0;color:var(--text-muted);"><?= te('campaigns.income_none', 'Все още няма дарения.', 'No donations yet.', $lang) ?></p>
+        <?php else: ?>
+        <ul style="list-style:none;margin:.75rem 0 0;padding:0;">
+          <?php foreach ($_cp_income as $_m): ?>
+          <li style="padding:.6rem 0;border-bottom:1px solid #eef1f0;">
+            <span style="display:flex;flex-wrap:wrap;gap:.25rem 1rem;"><strong><?= h(campaign_month_label($_m['month'], $lang)) ?></strong><span style="flex:0 0 auto;margin-left:auto;font-variant-numeric:tabular-nums;"><?= h(format_eur($_m['donations'])) ?></span></span>
+            <?php if ($_m['names']): ?>
+            <span style="display:block;color:var(--text-muted);font-size:.9rem;overflow-wrap:anywhere;"><?= te('campaigns.income_names', 'С подкрепата на', 'With the support of', $lang) ?> <?= h(implode(', ', $_m['names'])) ?></span>
+            <?php endif; ?>
+          </li>
+          <?php endforeach; ?>
+          <li style="display:flex;flex-wrap:wrap;gap:.25rem 1rem;padding:.6rem 0 0;font-weight:700;">
+            <span><?= te('campaigns.income_total', 'Общо за кампанията', 'Total for the campaign', $lang) ?></span>
+            <span style="margin-left:auto;font-variant-numeric:tabular-nums;"><?= h(format_eur($_cp_raised)) ?></span>
+          </li>
+        </ul>
+        <?php endif; ?>
+      </details>
+
+      <details style="margin:1rem 0 0;border:1px solid #dfe5e3;border-radius:var(--radius,8px);padding:.75rem 1rem;"<?= cms_admin($_cp_admin) ?>>
+        <summary style="cursor:pointer;font-weight:600;"><?= te('campaigns.expenses', 'Виж разходите', 'See the expenses', $lang) ?><?= $_cp_expenses ? ' <span style="white-space:nowrap;">(' . h(format_eur($_cp_spent)) . ')</span>' : '' ?></summary>
         <?php if (!$_cp_expenses): ?>
         <p style="margin:.75rem 0 0;color:var(--text-muted);"><?= te('campaigns.expenses_none', 'Все още няма разходи.', 'No expenses yet.', $lang) ?></p>
         <?php else: ?>

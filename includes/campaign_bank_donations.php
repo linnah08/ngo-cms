@@ -16,6 +16,7 @@ require_once __DIR__ . '/organisation.php';   // ЕИК checks
 
 const BANK_DONATION_MAX_EUR  = 1000000;
 const BANK_DONATION_NOTE_MAX = 500;
+const BANK_DONATION_PUBLIC_NAME_MAX = 100;
 
 /** Whether this order is a donation an admin typed in by hand. */
 function order_is_manual_donation(array $order): bool
@@ -40,6 +41,7 @@ function campaign_bank_donation_parse(array $post, ?string $today = null): array
     $type   = ($post['bd_donor_type'] ?? '') === 'company' ? 'company' : 'individual';
     $eik    = trim((string) ($post['bd_eik'] ?? ''));
     $mol    = trim((string) ($post['bd_mol'] ?? ''));
+    $public = trim((string) preg_replace('/\s+/u', ' ', (string) ($post['bd_public_name'] ?? '')));
     $errors = [];
 
     if ($name === '') {
@@ -83,6 +85,10 @@ function campaign_bank_donation_parse(array $post, ?string $today = null): array
         $errors['bd_note'] = 'Бележката е твърде дълга (най-много ' . BANK_DONATION_NOTE_MAX . ' знака).';
     }
 
+    if (mb_strlen($public) > BANK_DONATION_PUBLIC_NAME_MAX) {
+        $errors['bd_public_name'] = 'Името за сайта е твърде дълго (най-много ' . BANK_DONATION_PUBLIC_NAME_MAX . ' знака).';
+    }
+
     return [
         'data' => [
             'name'   => $name,
@@ -93,6 +99,7 @@ function campaign_bank_donation_parse(array $post, ?string $today = null): array
             'type'   => $type,
             'eik'    => $eik,
             'mol'    => $mol,
+            'public_name' => $public,
             'cert'   => !empty($post['bd_cert']),
         ],
         'errors' => $errors,
@@ -158,13 +165,15 @@ function campaign_bank_donation_invoice_data(array $d): array
         $inv['eik']          = $d['eik'];
         if (($d['mol'] ?? '') !== '') $inv['mol'] = $d['mol'];
     }
+    // Shown on the campaign's public page; the donor's own name never is.
+    if (($d['public_name'] ?? '') !== '') $inv['public_name'] = (string) $d['public_name'];
     return $inv + ['manual_entry' => true, 'note' => (string) ($d['note'] ?? '')];
 }
 
 /**
  * One hand-entered donation of this campaign, as the form shows it, or null
  * when the id is not a hand-entered donation of this campaign. 'cert_number'
- * is set once a certificate exists: then only email and note may change.
+ * is set once a certificate exists: then only email, note and the public name may change.
  */
 function campaign_bank_donation_get(PDO $pdo, int $campaignId, int $orderId): ?array
 {
@@ -190,6 +199,7 @@ function campaign_bank_donation_get(PDO $pdo, int $campaignId, int $orderId): ?a
         'type'        => $company ? 'company' : 'individual',
         'eik'         => $company ? (string) ($inv['eik'] ?? '') : '',
         'mol'         => $company ? (string) ($inv['mol'] ?? '') : '',
+        'public_name' => (string) ($inv['public_name'] ?? ''),
         'cert'        => $o['cert_number'] !== null || $o['donation_cert_not_needed_at'] === null,
     ];
 }
@@ -197,7 +207,8 @@ function campaign_bank_donation_get(PDO $pdo, int $campaignId, int $orderId): ?a
 /**
  * The form as it may be saved for $entry: with a certificate, everything the
  * certificate prints (name, amount, date, donor type, ЕИК, МОЛ) is taken from
- * the saved donation, whatever was posted; only email and note come from the form.
+ * the saved donation, whatever was posted; only email, note and the public name
+ * come from the form.
  */
 function campaign_bank_donation_editable_post(array $entry, array $post): array
 {
@@ -211,6 +222,7 @@ function campaign_bank_donation_editable_post(array $entry, array $post): array
         'bd_mol'        => $entry['mol'],
         'bd_email'      => $post['bd_email'] ?? '',
         'bd_note'       => $post['bd_note'] ?? '',
+        'bd_public_name' => $post['bd_public_name'] ?? '',
         'bd_cert'       => '1',
     ];
 }
@@ -227,7 +239,7 @@ function campaign_bank_donation_update(PDO $pdo, int $campaignId, int $orderId, 
     $entry = campaign_bank_donation_get($pdo, $campaignId, $orderId);
     if ($entry === null) return false;
     if ($entry['cert_number'] !== null) {
-        $d = ['email' => $d['email'], 'note' => $d['note'], 'cert' => true] + $entry;   // certificate's fields stay
+        $d = ['email' => $d['email'], 'note' => $d['note'], 'public_name' => $d['public_name'], 'cert' => true] + $entry;   // certificate's fields stay
     }
 
     $st = $pdo->prepare('SELECT invoice_data, donation_cert_not_needed_at FROM orders WHERE id = ?');
@@ -235,6 +247,7 @@ function campaign_bank_donation_update(PDO $pdo, int $campaignId, int $orderId, 
     $row = $st->fetch(PDO::FETCH_ASSOC);
     $old = json_decode((string) $row['invoice_data'], true) ?: [];
     unset($old['company_name'], $old['eik'], $old['mol']);   // dropped when a company becomes a person
+    unset($old['public_name']);                              // dropped when the field is emptied
     $inv = campaign_bank_donation_invoice_data($d) + $old;
 
     $notNeeded = $entry['cert_number'] !== null ? $row['donation_cert_not_needed_at']

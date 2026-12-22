@@ -237,7 +237,7 @@ function campaign_raised(int $id): float
  * part of the payment), order_id, and for a bank transfer the fields its
  * Редактирай / Изтрий need (note, cert_number, cert_not_needed).
  *
- * @return list<array{date:string, name:string, kind:string, amount:float, order_id:?int, note:string, cert_number:?string, cert_not_needed:bool}>
+ * @return list<array{date:string, name:string, kind:string, amount:float, order_id:?int, note:string, public_name?:string, cert_number:?string, cert_not_needed:bool}>
  */
 function campaign_donation_list(int $id): array
 {
@@ -269,11 +269,45 @@ function campaign_donation_list(int $id): array
             'amount'          => (float) $o['campaign_share'],
             'order_id'        => (int) $o['id'],
             'note'            => $bank ? (string) ($inv['note'] ?? '') : '',
+            'public_name'     => $bank ? (string) ($inv['public_name'] ?? '') : '',
             'cert_number'     => $r['cert_number'] !== null ? (string) $r['cert_number'] : null,
             'cert_not_needed' => !empty($r['donation_cert_not_needed_at']),
         ];
     }
     return campaign_donation_list_sort($rows);
+}
+
+/**
+ * What came in, month by month, for the campaign's public page: the
+ * donations.
+ * Reads the rows of campaign_donation_list() but gives out no
+ * donor names — only the company names an admin typed in to be shown
+ * ('public_name'). Newest month first; amounts are what donors paid.
+ *
+ * @return list<array{month:string, donations:float, names:list<string>}> month is 'Y-m'
+ */
+function campaign_income_months(array $rows): array
+{
+    $months = [];
+    foreach ($rows as $r) {
+        $key = substr((string) $r['date'], 0, 7);
+        $months[$key] ??= ['month' => $key, 'donations' => 0.0, 'names' => []];
+        $months[$key]['donations'] += (float) $r['amount'];
+        $name = (string) ($r['public_name'] ?? '');
+        if ($name !== '' && !in_array($name, $months[$key]['names'], true)) $months[$key]['names'][] = $name;
+    }
+    krsort($months);
+    return array_values(array_map(fn($m) => ['donations' => round($m['donations'], 2)] + $m, $months));
+}
+
+/** "Ноември 2026" / "November 2026" for 'Y-m'. */
+function campaign_month_label(string $month, string $lang): string
+{
+    [$y, $m] = array_map('intval', explode('-', $month));
+    $names = $lang === 'en'
+        ? ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
+        : ['Януари', 'Февруари', 'Март', 'Април', 'Май', 'Юни', 'Юли', 'Август', 'Септември', 'Октомври', 'Ноември', 'Декември'];
+    return ($names[$m - 1] ?? (string) $m) . ' ' . $y;
 }
 
 /** The „Вид“ column of campaign_donation_list() rows, in plain words. */

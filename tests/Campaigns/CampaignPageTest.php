@@ -65,6 +65,34 @@ final class CampaignPageTest extends TestCase
     }
 
     #[RunInSeparateProcess]
+    public function testMoneyInByMonthShowsNoDonorName(): void
+    {
+        require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/campaign_bank_donations.php';
+        $c   = $this->campaign();
+        $ins = get_pdo()->prepare("INSERT INTO orders (order_number,type,status,lang,customer_name,customer_email,items,subtotal_eur,shipping_eur,total_eur,payment_method,payment_status,invoice_data,campaign_id,created_at)
+                            VALUES (?, 'donation','confirmed','bg','Тайна Дарителка','secret@example.test','[]',?,0,?,'bank_transfer','paid',?,?,'2026-11-05 12:00:00')");
+        foreach ([[40, 'ACME <b>'], [60, '']] as [$eur, $public]) {
+            $ins->execute(['TP-' . bin2hex(random_bytes(4)), $eur, $eur,
+                json_encode(['manual_entry' => true, 'note' => 'тайна бележка'] + ($public !== '' ? ['public_name' => $public] : [])), $c['id']]);
+        }
+        [$html] = $this->render('/kampanii/' . $c['slug'] . '/', 'bg');
+        $this->assertStringContainsString('Виж откъде дойдоха парите', $html);
+        $this->assertStringContainsString('Ноември 2026', $html);
+        $this->assertStringContainsString(h(format_eur(100)), $html);
+        $this->assertStringContainsString('ACME &lt;b&gt;', $html);
+        foreach (['Тайна', 'secret@', 'тайна бележка'] as $private) $this->assertStringNotContainsString($private, $html);
+    }
+
+    #[RunInSeparateProcess]
+    public function testMoneyInIsInEnglishToo(): void
+    {
+        $c = $this->campaign();
+        [$html] = $this->render('/en/campaigns/' . $c['slug'] . '/', 'en');
+        $this->assertStringContainsString('See where the money came from', $html);
+        $this->assertStringContainsString('No donations yet.', $html);
+    }
+
+    #[RunInSeparateProcess]
     public function testUnknownSlugIs404(): void
     {
         [, $code] = $this->render('/kampanii/no-such-campaign-zz/', 'bg');

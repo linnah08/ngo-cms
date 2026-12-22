@@ -29,7 +29,7 @@ $form        = null;   // the campaign being edited (row or posted values)
 $bd_errors   = [];     // the bank-transfer donation form: field => message
 $bd_edit     = null;   // the hand-entered donation being changed (campaign_bank_donation_get())
 $bd_values   = ['name' => '', 'amount' => '', 'date' => date('Y-m-d'), 'email' => '', 'note' => '',
-                'type' => 'individual', 'eik' => '', 'mol' => '', 'cert' => false];
+                'type' => 'individual', 'eik' => '', 'mol' => '', 'public_name' => '', 'cert' => false];
 
 // ── POST ─────────────────────────────────────────────────────────────────────
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -99,7 +99,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
     }
 
-    // Changes to a hand-entered donation. With a certificate, only email and note change.
+    // Changes to a hand-entered donation. With a certificate, only email, note and the public name change.
     if ($action === 'bank_donation_update') {
         $cid   = (int) ($_POST['campaign_id'] ?? 0);
         $pdo   = get_pdo();
@@ -383,7 +383,7 @@ require_once $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/admin-header.php';
   <div style="margin:0 0 1rem;padding:.8rem 1rem;border:1px solid #93c5fd;border-left:4px solid #1d4ed8;border-radius:6px;background:#eff6ff;">
     <h3 id="bdEditHead" tabindex="-1" style="margin:0;font-size:1rem;">✎ Промяна на дарение от <?= h($bd_edit['name']) ?></h3>
     <?php if ($bd_locked): ?>
-    <p id="bdLockedNote" style="margin:.4rem 0 0;font-size:.88rem;">🔒 Има издаден сертификат № <?= h($bd_edit['cert_number']) ?>. Името, сумата, датата и данните на фирмата са отпечатани на него, затова тук може да промените само имейла и бележката. За да промените останалото, първо изтрийте неподписания сертификат от <a href="/admin/order-view.php?id=<?= (int) $bd_edit['id'] ?>">страницата на дарението</a>.</p>
+    <p id="bdLockedNote" style="margin:.4rem 0 0;font-size:.88rem;">🔒 Има издаден сертификат № <?= h($bd_edit['cert_number']) ?>. Името, сумата, датата и данните на фирмата са отпечатани на него, затова тук може да промените само имейла, бележката и името за сайта. За да промените останалото, първо изтрийте неподписания сертификат от <a href="/admin/order-view.php?id=<?= (int) $bd_edit['id'] ?>">страницата на дарението</a>.</p>
     <?php endif; ?>
   </div>
   <?php if (!$bd_errors): ?><script>document.getElementById('bdEditHead').setAttribute('data-focus-when-ready', '');</script><?php endif; ?>
@@ -423,6 +423,9 @@ require_once $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/admin-header.php';
     </div>
     <div style="margin-top:1rem;"><label for="bd_note" style="<?= $lbl ?>">Бележка <span style="font-weight:400;color:#64748b;">— по желание, напр. основание на превода</span></label>
       <input id="bd_note" name="bd_note" maxlength="<?= BANK_DONATION_NOTE_MAX ?>" value="<?= h($bd_values['note']) ?>" style="<?= $bd_inp('bd_note') ?>"<?= $bd_err('bd_note') ?>><?= $bd_errp('bd_note') ?></div>
+    <div style="margin-top:1rem;"><label for="bd_public_name" style="<?= $lbl ?>">Име на фирма за показване на сайта <span style="font-weight:400;color:#64748b;">— по желание</span></label>
+      <input id="bd_public_name" name="bd_public_name" maxlength="<?= BANK_DONATION_PUBLIC_NAME_MAX ?>" autocomplete="off" value="<?= h($bd_values['public_name']) ?>" style="<?= $bd_inp('bd_public_name') ?>"<?= isset($bd_errors['bd_public_name']) ? ' aria-invalid="true" aria-describedby="bd_public_name_err bd_public_name_help"' : ' aria-describedby="bd_public_name_help"' ?>><?= $bd_errp('bd_public_name') ?>
+      <p id="bd_public_name_help" style="margin:.3rem 0 0;font-size:.85rem;color:#64748b;">Всички посетители ще го виждат на страницата на кампанията, в месеца на превода. Попълнете го само за фирма или организация, която е съгласна. Ако е празно, дарението се брои в сумата за месеца, но без име.</p></div>
     <div style="margin-top:1rem;display:flex;align-items:flex-start;gap:.6rem;">
       <input id="bd_cert" type="checkbox" name="bd_cert" value="1"<?= $bd_values['cert'] ? ' checked' : '' ?><?= $bd_locked ? ' disabled' : '' ?> style="width:1.25rem;height:1.25rem;margin:.1rem 0 0;flex:none;" aria-describedby="bd_cert_help">
       <div><label for="bd_cert" style="font-weight:600;text-transform:none;letter-spacing:normal;font-size:.95rem;">Издай сертификат за дарение</label>

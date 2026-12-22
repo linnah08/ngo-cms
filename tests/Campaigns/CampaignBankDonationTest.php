@@ -252,6 +252,51 @@ final class CampaignBankDonationTest extends TestCase
         campaign_bank_donation_add(get_pdo(), 999999999, campaign_bank_donation_parse($this->post())['data']);
     }
 
+    // ── The name shown on the campaign's page ────────────────────────────────
+
+    public function testPublicNameIsOptionalTrimmedAndLimited(): void
+    {
+        $this->assertSame('', campaign_bank_donation_parse($this->post(), '2026-12-06')['data']['public_name']);
+        $this->assertSame('ООД Пример', campaign_bank_donation_parse($this->post(['bd_public_name' => "  ООД \n Пример "]), '2026-12-06')['data']['public_name']);
+        $this->assertArrayHasKey('bd_public_name', campaign_bank_donation_parse($this->post(['bd_public_name' => str_repeat('я', 101)]), '2026-12-06')['errors']);
+    }
+
+    public function testPublicNameIsSavedChangedWithACertificateAndEmptied(): void
+    {
+        $cid = $this->campaign();
+        $id  = $this->add($cid, ['bd_public_name' => 'Пример']);
+        $get = fn() => campaign_bank_donation_get(get_pdo(), $cid, $id)['public_name'];
+        $this->assertSame('Пример', $get());
+        $this->giveCertificate($id);
+        $this->edit($cid, $id, $this->post(['bd_public_name' => 'Пример ООД']));
+        $this->assertSame('Пример ООД', $get());
+        $this->edit($cid, $id, $this->post(['bd_public_name' => '']));
+        $this->assertSame('', $get(), 'emptying the field takes the name off the site');
+    }
+
+    public function testIncomeByMonthNamesOnlyTheCompaniesMeantToBeShown(): void
+    {
+        $cid = $this->campaign();
+        $this->add($cid, ['bd_amount' => '50', 'bd_date' => '2026-11-03']);
+        $this->add($cid, ['bd_amount' => '100', 'bd_date' => '2026-11-20', 'bd_public_name' => 'Пример']);
+        $this->add($cid, ['bd_amount' => '10', 'bd_date' => '2026-11-21', 'bd_public_name' => 'Пример']);
+        $this->add($cid, ['bd_amount' => '25,50', 'bd_date' => '2026-09-01', 'bd_donor_type' => 'company', 'bd_name' => 'Тиха фирма ООД', 'bd_eik' => '175074752']);
+
+        $months = campaign_income_months(campaign_donation_list($cid));
+        $this->assertSame(['2026-11', '2026-09'], array_column($months, 'month'));
+        $this->assertSame([160.0, 25.5], array_column($months, 'donations'));
+        $this->assertSame([['Пример'], []], array_column($months, 'names'));
+        $this->assertStringNotContainsString('Мария', json_encode($months, JSON_UNESCAPED_UNICODE));
+        $this->assertSame(campaign_raised($cid), round(array_sum(array_column($months, 'donations')), 2));
+    }
+
+    public function testMonthLabels(): void
+    {
+        $this->assertSame('Ноември 2026', campaign_month_label('2026-11', 'bg'));
+        $this->assertSame('January 2027', campaign_month_label('2027-01', 'en'));
+        $this->assertSame([], campaign_income_months([]));
+    }
+
     // ── Editing ──────────────────────────────────────────────────────────────
 
     private function edit(int $cid, int $id, array $post): array

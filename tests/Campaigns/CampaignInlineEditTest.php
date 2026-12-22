@@ -64,7 +64,7 @@ final class CampaignInlineEditTest extends TestCase
 
         // Photo, progress box and expenses: "change in Админ → Кампании", with this campaign's edit link.
         $admin = 'data-cms-admin="Кампании" data-cms-admin-url="/admin/campaigns.php?edit=' . $c['id'] . '"';
-        $this->assertSame(3, substr_count($html, $admin), 'photo, progress and expenses each point to the admin');
+        $this->assertSame(4, substr_count($html, $admin), 'photo, progress, money in and expenses each point to the admin');
         // The whole article no longer does — that kept the title and text from being edited.
         $this->assertDoesNotMatchRegularExpression('/<article[^>]*data-cms-admin/', $html);
     }
