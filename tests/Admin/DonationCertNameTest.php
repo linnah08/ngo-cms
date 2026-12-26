@@ -61,7 +61,7 @@ final class DonationCertNameTest extends TestCase
     {
         $this->pdo->prepare("UPDATE document_sequences SET last_number = ? WHERE type = 'donation_cert'")->execute([$number - 1]);
         run_admin_page('admin/generate-document.php', ['order_id' => $order_id, 'doc_type' => 'donation_cert']);
-        $this->pdo->prepare("UPDATE documents SET signed_at = NOW(), signed_by = 1, emailed_at = NOW() WHERE order_id = ? AND type = 'donation_cert'")
+        $this->pdo->prepare("UPDATE documents SET signed_at = NOW(), signed_by = (SELECT MIN(id) FROM admin_users), emailed_at = NOW() WHERE order_id = ? AND type = 'donation_cert'")
             ->execute([$order_id]);
         return $this->cert($order_id);
     }

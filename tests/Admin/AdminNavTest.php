@@ -92,7 +92,9 @@ final class AdminNavTest extends TestCase
             $this->assertNotContains($k, array_column($side, 'key'), "$k is not in the side menu");
         }
         $this->assertSame(['', 'Съдържание'], array_slice(array_keys(admin_nav_grouped($items, 'side')), 0, 2), 'Начало first, ungrouped');
-        $this->assertLessThanOrEqual(16, count($side), 'the side menu stays short');
+        // A site's own items (includes/site-extensions.php) are its choice: only ngo-cms's count.
+        $ours = array_filter($side, static fn($i) => !str_starts_with($i['key'], 'site-'));
+        $this->assertLessThanOrEqual(16, count($ours), 'the side menu stays short');
     }
 
     public function test_an_author_sees_writing_only_and_no_settings(): void
