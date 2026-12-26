@@ -203,6 +203,21 @@ $_donation_pay_default = isset($_donation_pay_methods[$_don_old['payment_method'
     <input type="email" id="donEmail" name="donor_email" required autocomplete="email"
            value="<?= $_don_val('donor_email') ?>" style="width:100%;box-sizing:border-box;">
   </div>
+  <?php if (module_enabled_with_needs('newsletter')): ?>
+  <!-- Newsletter opt-in: ticking signs the donor up once the payment goes through -->
+  <div style="margin:0 0 1.25rem;">
+    <?php
+      // Editable in Edit mode, like every other text on the donation page.
+      $nl_heading_html = te('donation.newsletter_optin', 'Искам да получавам новини от {name}.', 'Send me news from {name}.',
+                            $lang, ['name' => $lang === 'en' ? SITE_NAME_EN : SITE_NAME_BG]);
+      require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/newsletter.php';
+      $nl_checked = newsletter_topics_from_post($_don_old);
+      $nl_optin   = !empty($_don_old['nl_optin']);   // the one box when the site has fewer than two topics
+      require $_SERVER['DOCUMENT_ROOT'] . '/templates/newsletter-topics.php';
+    ?>
+  </div>
+  <?php endif; ?>
+
   <div class="form-group">
     <label for="donMessage" style="font-weight:600;font-size:.875rem;">
       <?= te('donation.message', 'Съобщение или посвещение (по желание)', 'Message or dedication (optional)', $lang) ?>
@@ -260,21 +275,6 @@ $_donation_pay_default = isset($_donation_pay_methods[$_don_old['payment_method'
       </div>
     </div>
   </div>
-
-  <?php if (module_enabled_with_needs('newsletter')): ?>
-  <!-- Newsletter opt-in: ticking signs the donor up once the payment goes through -->
-  <div style="margin:0 0 1.25rem;">
-    <?php
-      // Editable in Edit mode, like every other text on the donation page.
-      $nl_heading_html = te('donation.newsletter_optin', 'Искам да получавам новини от {name}.', 'Send me news from {name}.',
-                            $lang, ['name' => $lang === 'en' ? SITE_NAME_EN : SITE_NAME_BG]);
-      require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/newsletter.php';
-      $nl_checked = newsletter_topics_from_post($_don_old);
-      $nl_optin   = !empty($_don_old['nl_optin']);   // the one box when the site has fewer than two topics
-      require $_SERVER['DOCUMENT_ROOT'] . '/templates/newsletter-topics.php';
-    ?>
-  </div>
-  <?php endif; ?>
 
   <!-- Payment method -->
   <fieldset style="border:none;padding:0;margin:0 0 1.5rem;">

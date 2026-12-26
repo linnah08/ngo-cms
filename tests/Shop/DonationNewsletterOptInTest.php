@@ -132,5 +132,15 @@ final class DonationNewsletterOptInTest extends TestCase
             $this->assertMatchesRegularExpression('/name="(nl_topics\\[\\]|nl_optin)"/', $r['body'], $page);
         }
     }
-}
 
+    /** The question sits right after the email it is about, in the page's own order (keyboard and screen reader too). */
+    public function testTheQuestionFollowsTheEmailField(): void
+    {
+        $form  = (string) file_get_contents($_SERVER['DOCUMENT_ROOT'] . '/templates/donation-form.php');
+        $email = strpos($form, 'id="donEmail"');
+        $news  = strpos($form, '/templates/newsletter-topics.php');
+        $msg   = strpos($form, 'id="donMessage"');
+        $this->assertSame(1, substr_count($form, '/templates/newsletter-topics.php'));
+        $this->assertTrue($email < $news && $news < $msg);
+    }
+}
