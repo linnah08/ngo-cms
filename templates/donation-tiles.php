@@ -28,7 +28,7 @@ $_dt_label = 'text-transform:none;letter-spacing:normal;color:var(--text,#1a1916
       <?php foreach ($_don_choices as $_ch):
           $_ch_id  = 'donC-' . $_ch['key'];
           $_ch_box = $_ch_id . '-amount'; ?>
-        <div data-don-tile style="position:relative;display:flex;flex-direction:column;min-width:0;color:var(--text,#1a1916);background:<?= $_ch['general'] ? '#eef6f8' : '#fff' ?>;border:2px solid #cfd8d5;border-radius:var(--radius-lg,12px);overflow:hidden;">
+        <div data-don-tile<?= $_ch['general'] ? '' : cms_admin(['Кампании', '/admin/campaigns.php?edit=' . (int) $_ch['id']]) /* its texts are the campaign's own */ ?> style="position:relative;display:flex;flex-direction:column;min-width:0;color:var(--text,#1a1916);background:<?= $_ch['general'] ? '#eef6f8' : '#fff' ?>;border:2px solid #cfd8d5;border-radius:var(--radius-lg,12px);overflow:hidden;">
           <span data-don-badge aria-hidden="true" style="display:none;position:absolute;top:.6rem;right:.6rem;z-index:1;padding:.15rem .65rem;border-radius:999px;background:var(--teal,#0387A5);color:#fff;font-size:.8rem;font-weight:600;">✓ <?= te('donation.tile.picked', 'Избрано', 'Selected', $lang) ?></span>
 
           <label for="<?= h($_ch_id) ?>" style="display:flex;flex-direction:column;cursor:pointer;margin:0;font-weight:400;<?= $_dt_label ?>">

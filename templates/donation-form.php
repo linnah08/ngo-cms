@@ -61,7 +61,7 @@ if ($_don_campaigns) {
     foreach ($_don_campaigns as $_c) {
         $_ex = campaign_excerpt($_c, $lang, 160);
         $_don_choices[] = [
-            'key' => 'c-' . $_c['slug'], 'general' => false,
+            'key' => 'c-' . $_c['slug'], 'id' => (int) $_c['id'], 'general' => false,
             'pick_name' => 'campaign_pick[]', 'pick_value' => $_c['slug'],
             'amount_name' => 'campaign_amount[' . $_c['slug'] . ']',
             'ticked' => in_array($_c['slug'], $_don_ticked, true),
