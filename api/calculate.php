@@ -59,10 +59,12 @@ try {
     $stmt->execute([$courier, $delivery_type]);
     $rate = $stmt->fetchColumn();
     if ($rate !== false) {
-        echo json_encode(['price' => (float)$rate, 'debug_api_error' => $apiError]);
+        echo json_encode(['price' => (float)$rate]);
     } else {
-        echo json_encode(['error' => 'no rate available', 'debug_api_error' => $apiError]);
+        echo json_encode(['error' => 'no rate available']);
     }
 } catch (Throwable $e) {
-    echo json_encode(['error' => $e->getMessage()]);
+    // The reason goes to the log; a visitor's browser never gets technical details.
+    error_log('calculate.php: ' . $e->getMessage());
+    echo json_encode(['error' => 'no rate available']);
 }

@@ -10,7 +10,8 @@ $intro = hf($f, 'intro', $lang);
       <h2<?= home_cms_attrs($sid, 'heading', $f) ?>><?= h(hf($f, 'heading', $lang)) ?></h2>
       <?php if ($intro !== '' || $show_admin): ?><p class="lead" style="margin-top:1rem;"<?= home_cms_attrs($sid, 'intro', $f) ?>><?= h($intro) ?></p><?php endif; ?>
     </div>
-    <div class="grid grid--2">
+    <?php /* Two or more cards share the whole row, with no empty column beside them; one alone keeps card width. */ ?>
+    <div class="grid grid--2"<?= count($centres) > 1 ? ' style="grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));"' : '' ?>>
       <?php $i = 0; foreach ($centres as $centre):
         $cname = $lang === 'bg' ? ($centre['name_bg'] ?? '') : (($centre['name_en'] ?? '') ?: ($centre['name_bg'] ?? ''));
         $cdesc = $lang === 'bg' ? ($centre['description_bg'] ?? '') : (($centre['description_en'] ?? '') ?: ($centre['description_bg'] ?? '')); ?>

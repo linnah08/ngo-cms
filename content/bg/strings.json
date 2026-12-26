@@ -465,6 +465,7 @@
   "newsletter.email.follow_us": "Последвайте ни:",
   "distribution.protocol.price_label": "Цена за брой",
   "distribution.protocol.item_name": "{product}",
+  "email.greeting": "Здравейте",
   "email.cert_sign.greeting": "Здравейте,",
   "email.cert_sign.intro": "Генериран е нов сертификат за дарение и очаква вашия подпис.",
   "email.cert_sign.button": "Подпишете сертификата",

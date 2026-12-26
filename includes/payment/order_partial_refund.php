@@ -155,8 +155,9 @@ function order_partial_refund(PDO $pdo, array $order, string $amount_raw, string
         }
     }
 
-    // Tell the customer
-    try {
+    // Tell the customer. „Got an email“ is said only when it really went out.
+    $has_email = trim((string) ($order['customer_email'] ?? '')) !== '';
+    if ($has_email) try {
         $lang  = ($order['lang'] ?? 'bg') === 'en' ? 'en' : 'bg';
         $vars  = email_tpl_order_vars($order) + [
             'refund_eur' => number_format($amount, 2, '.', ''),
@@ -164,7 +165,7 @@ function order_partial_refund(PDO $pdo, array $order, string $amount_raw, string
         ];
         $tpl   = email_tpl_get('order-refund-customer', $lang, $vars);
         $attach = $credit ? [['path' => $credit['filepath'], 'name' => $credit['filename']]] : [];
-        send_order_mail(
+        $emailed = send_order_mail(
             $order_id,
             $order['customer_email'],
             $tpl['subject'],
@@ -178,7 +179,7 @@ function order_partial_refund(PDO $pdo, array $order, string $amount_raw, string
             ]),
             ['template_key' => 'order-refund-customer', 'attachments' => $attach]
         );
-        $emailed = true;
+        if (!$emailed) $warnings[] = 'Клиентът не получи имейл. Пишете му от „Имейл до клиента“.';
     } catch (Throwable $e) {
         payment_error_report('Сумата е върната, но клиентът не получи имейл за връщането', $order['order_number'], $e);
         $warnings[] = 'Клиентът не получи имейл. Пишете му от „Имейл до клиента“.';
@@ -189,5 +190,6 @@ function order_partial_refund(PDO $pdo, array $order, string $amount_raw, string
         : number_format($amount, 2, '.', '') . ' € са отбелязани като върнати.';
     if ($credit) $what .= ' Издадено е кредитно известие №' . $credit['formatted_number'] . '.';
     if ($emailed) $what .= ' Клиентът получи имейл.';
+    if (!$has_email) $what .= ' Поръчката е без имейл, затова клиентът не е уведомен.';
     return ['ok' => true, 'message' => $what, 'warnings' => $warnings];
 }

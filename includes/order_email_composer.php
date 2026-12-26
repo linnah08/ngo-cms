@@ -189,7 +189,7 @@ function order_email_choices(array $order, array $docs = []): array
         'available' => true,
         'note'      => '',
         'subject'   => '',
-        'body'      => '<p>' . ($lang === 'en' ? 'Hello ' : 'Здравейте, ')
+        'body'      => '<p>' . ($lang === 'en' ? 'Hello ' : h(t_or('email.greeting', 'Здравейте', 'Hello', 'bg')) . ', ')
                      . htmlspecialchars($vars['customer_name'], ENT_QUOTES, 'UTF-8') . ',</p><p></p>',
     ];
     return $choices;

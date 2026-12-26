@@ -465,6 +465,7 @@
   "newsletter.email.follow_us": "Follow us:",
   "distribution.protocol.price_label": "Price per item",
   "distribution.protocol.item_name": "{product}",
+  "email.greeting": "Hello",
   "email.cert_sign.greeting": "Hello,",
   "email.cert_sign.intro": "A new donation certificate has been created and is waiting for your signature.",
   "email.cert_sign.button": "Sign the certificate",

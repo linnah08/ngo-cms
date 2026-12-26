@@ -166,7 +166,9 @@ final class PartialRefundTest extends TestCase
         $res = order_partial_refund(self::$pdo, $order, '4.57', 'shipping', 'надплатена доставка', 'Тест', $this->dsk(0, 457));
 
         $this->assertTrue($res['ok'], $res['message']);
-        $this->assertSame([], $res['warnings']);
+        // The test run never sends mail: the admin must hear that, not „got an email“.
+        $this->assertStringNotContainsString('Клиентът получи имейл', $res['message']);
+        $this->assertSame(['Клиентът не получи имейл. Пишете му от „Имейл до клиента“.'], $res['warnings']);
         $this->assertSame(4.57, order_refunded_eur(self::$pdo, (int) $order['id']));
         $this->assertSame('paid', $this->fresh((int) $order['id'])['payment_status']);
 
@@ -178,6 +180,19 @@ final class PartialRefundTest extends TestCase
         $mail = self::$pdo->prepare("SELECT COUNT(*) FROM order_emails WHERE order_id = ? AND template_key = 'order-refund-customer'");
         $mail->execute([(int) $order['id']]);
         $this->assertSame(1, (int) $mail->fetchColumn(), 'the customer is emailed');
+    }
+
+    #[Group('db')]
+    public function testAnOrderWithoutAnEmailSaysNobodyWasTold(): void
+    {
+        $this->needDb();
+        $order = $this->paidOrder();
+        $order['customer_email'] = '';
+        $res = order_partial_refund(self::$pdo, $order, '4.57', 'shipping', '', 'Тест', $this->dsk(0, 457));
+
+        $this->assertTrue($res['ok'], $res['message']);
+        $this->assertStringContainsString('без имейл', $res['message']);
+        $this->assertStringNotContainsString('Клиентът получи имейл', $res['message']);
     }
 
     #[Group('db')]
@@ -225,7 +240,7 @@ final class PartialRefundTest extends TestCase
 
         $res = order_partial_refund(self::$pdo, $order, '4.57', 'shipping', 'надплатена', 'Тест', $this->dsk(0, 457));
         $this->assertTrue($res['ok'], $res['message']);
-        $this->assertSame([], $res['warnings']);
+        $this->assertSame(['Клиентът не получи имейл. Пишете му от „Имейл до клиента“.'], $res['warnings'], 'only the email, which tests never send');
         $this->assertStringContainsString('кредитно известие', $res['message']);
 
         $rows = order_refunds_list(self::$pdo, (int) $order['id']);

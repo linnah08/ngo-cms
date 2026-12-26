@@ -36,7 +36,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'send_
         $subject  = '[ТЕСТ] ' . $subject;
 
         $body_raw = $test_lang === 'bg' ? $campaign['body_bg'] : $campaign['body_en'];
-        $greeting = $test_lang === 'bg' ? 'Здравейте, [предварителен преглед],' : 'Dear [preview],';
+        $greeting = $test_lang === 'bg' ? t_or('email.greeting', 'Здравейте', 'Hello', 'bg') . ', [предварителен преглед],' : 'Dear [preview],';
 
         // Look up or create a subscriber record so the test email has a real unsubscribe link
         $sub_stmt = $pdo->prepare("SELECT token FROM newsletter_subscribers WHERE email = ?");
@@ -63,7 +63,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'send_
 // ── Build preview HTML (always rendered, shown in iframe or directly) ──────────
 $subject  = $lang === 'bg' ? $campaign['subject_bg'] : $campaign['subject_en'];
 $body_raw = $lang === 'bg' ? $campaign['body_bg']    : $campaign['body_en'];
-$greeting = $lang === 'bg' ? 'Здравейте, [Абонат],' : 'Dear [Subscriber],';
+$greeting = $lang === 'bg' ? t_or('email.greeting', 'Здравейте', 'Hello', 'bg') . ', [Абонат],' : 'Dear [Subscriber],';
 
 // No unsub URL in preview — shows the "preview" notice instead
 $preview_html = render_newsletter_email($greeting, $body_raw, '', $lang);

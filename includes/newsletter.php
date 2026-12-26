@@ -805,7 +805,7 @@ function newsletter_send_to_subscriber(\PDO $pdo, int $campaignId, array $campai
 
     $name     = $sub['name'] ?: '';
     $greeting = $lang === 'bg'
-        ? ('Здравейте' . ($name ? ', ' . $name : '') . ',')
+        ? (t_or('email.greeting', 'Здравейте', 'Hello', 'bg') . ($name ? ', ' . $name : '') . ',')
         : ('Dear '     . ($name ?: 'friend')          . ',');
 
     $body_raw  = $lang === 'bg' ? $campaign['body_bg'] : $campaign['body_en'];
