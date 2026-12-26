@@ -43,7 +43,7 @@ final class SiteCampaignsTest extends TestCase
         return campaign_by_id($id);
     }
 
-    private const INCOME = "'campaigns' => ['kinds' => ['bazaar' => ['label_bg' => 'От базари', 'label_en' => 'From bazaars'], 'other' => ['label_bg' => 'Други дарения']],
+    private const INCOME = "'campaigns' => ['note' => fn(array \$c, string \$lang) => '<p>бележка-' . \$lang . '</p>', 'kinds' => ['bazaar' => ['label_bg' => 'От базари', 'label_en' => 'From bazaars'], 'other' => ['label_bg' => 'Други дарения']],
         'income' => fn(array \$c) => [
             ['date' => '2026-07-05 12:00:00', 'name' => 'Базар', 'kind' => 'bazaar', 'amount' => 40.0, 'shared' => false],
             ['date' => '2026-07-01 00:00:00', 'name' => 'По-рано', 'kind' => 'bazaar', 'amount' => 5.0, 'shared' => false, 'undated' => true],
@@ -75,7 +75,7 @@ final class SiteCampaignsTest extends TestCase
         $this->site(self::INCOME);
         with_setting('campaign_retention_from', '', fn () => with_setting('campaign_retention_pct', '10', function () use ($campaign): void {
             $html = $this->page($campaign);
-            foreach (['От базари', 'За целия период', 'Общо дарения', 'За дейността на организацията', '−' . format_eur(15.0), format_eur(180.0)] as $t) {
+            foreach (['<p>бележка-bg</p>', 'От базари', 'За целия период', 'Общо дарения', 'За дейността на организацията', '−' . format_eur(15.0), format_eur(180.0)] as $t) {
                 $this->assertStringContainsString($t, $html, $t);
             }
         }));
@@ -97,9 +97,10 @@ final class SiteCampaignsTest extends TestCase
     public function test_a_failing_function_adds_nothing(): void
     {
         $c = $this->campaign();
-        $this->site("'campaigns' => ['income' => function () { throw new RuntimeException('x'); }, 'form' => fn() => throw new RuntimeException('x')], 'report_rows' => 'no_such_function'");
+        $this->site("'campaigns' => ['income' => function () { throw new RuntimeException('x'); }, 'form' => fn() => throw new RuntimeException('x'), 'note' => fn() => throw new RuntimeException('x')], 'report_rows' => 'no_such_function'");
         $this->assertSame(100.0, campaign_raised_gross((int) $c['id']));
         $this->assertSame('', site_campaign_form($c));
+        $this->assertSame('', site_campaign_note($c, 'bg'));
         $this->assertSame([], site_report_rows(2026, 7));
     }
 

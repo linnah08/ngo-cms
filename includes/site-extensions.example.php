@@ -77,6 +77,8 @@ return [
             return []; // [['date' => '2026-05-03 12:00:00', 'name' => 'Базар', 'kind' => 'bazaar', 'amount' => 120.0, 'shared' => false]]
         },
         'kinds' => ['bazaar' => ['label_bg' => 'От базари', 'label_en' => 'From bazaars']],
+        // A line of HTML under the total on the campaign's page.
+        // 'note' => static fn (array $campaign, string $lang): string => '',
         // Its own card in the campaign's form: form(campaign, posted) returns the
         // HTML; check(posted, id, campaign) throws InvalidArgumentException with a
         // message in plain words, or returns what save(id, checked) then stores.

@@ -707,6 +707,7 @@ function site_report_rows(int $year, int $month): array
  *   'income' => fn(array $campaign): array  money counted towards the campaign that
  *               is not a donation line for it (site_campaign_income())
  *   'kinds'  => [kind => ['label_bg' => …, 'label_en' => …]]  the names of that money
+ *   'note'   => fn(array $campaign, string $lang): string  a line of HTML under the total on the campaign's page
  *   'form'   => fn(array $campaign, array $post): string  its own card (HTML) in the
  *               campaign's form in Админ → Кампании; $post is what was typed when a save is refused
  *   'check'  => fn(array $post, ?int $id, array $campaign): mixed  checks its fields; throws
@@ -761,12 +762,23 @@ function site_campaign_kind_label(string $kind, string $lang): string
 /** The site's own card in the campaign's form, or ''. */
 function site_campaign_form(array $campaign, array $post = []): string
 {
-    $fn = site_campaign_extension('form');
+    return site_campaign_html('form', $campaign, $post);
+}
+
+/** The site's own line under the total on the campaign's page, or ''. */
+function site_campaign_note(array $campaign, string $lang): string
+{
+    return site_campaign_html('note', $campaign, $lang);
+}
+
+function site_campaign_html(string $part, mixed ...$args): string
+{
+    $fn = site_campaign_extension($part);
     if ($fn === null) return '';
     try {
-        return (string) $fn($campaign, $post);
+        return (string) $fn(...$args);
     } catch (Throwable $e) {
-        error_log("site_extensions: 'campaigns' form failed — " . $e->getMessage());
+        error_log("site_extensions: 'campaigns' $part failed — " . $e->getMessage());
         return '';
     }
 }

@@ -12,6 +12,7 @@
  * Layout-critical styles are inline — main.css may be stale-cached.
  */
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/campaigns.php';
+require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/site_extensions.php';
 
 module_public_guard('campaign');
 
@@ -84,6 +85,7 @@ if ($_cp_slug !== '') {
 
       <div style="margin:1.25rem 0 1.5rem;padding:1.25rem;border-radius:var(--radius-lg,12px);background:#f5f8f7;"<?= cms_admin($_cp_admin) ?>>
         <?= campaign_progress_html($campaign, $_cp_raised, $lang) ?>
+        <?= site_campaign_note($campaign, $lang) ?>
         <?php if ($_cp_open): ?>
         <p style="margin:1rem 0 0;"><a class="btn btn--primary" href="<?= h(campaign_donate_path($campaign, $lang)) ?>" style="display:inline-block;"><?= te('campaigns.donate', 'Дари', 'Donate', $lang) ?></a></p>
         <?php endif; ?>
