@@ -95,17 +95,42 @@ test('full checkout flow: shop → cart → checkout → payment hand-off', asyn
   await page.check('input[name="accept_terms"]');
 
   const siteHost = new URL(page.url()).host;
+  const method = page.locator('input[name="payment_method"]:checked');
+  const chosenMethod = await method.count() ? await method.first().getAttribute('value') : null;
   await Promise.all([
-    page.waitForURL(u => u.host !== siteHost || u.pathname.startsWith('/cart'),
+    page.waitForURL(u => u.host !== siteHost || /^\/(cart|checkout\/payment-failed)/.test(u.pathname),
                     { timeout: 15000, waitUntil: 'commit' }),
     page.click('button[type="submit"]'),
   ]);
 
-  // ── 6. No provider configured → visible explanation, never a silent failure
+  // ── 6. The provider refused the payment. Only acceptable when IRIS's own test
+  // server is down, an outside service; then the customer must see the failure page.
+  if (new URL(page.url()).pathname.startsWith('/checkout/payment-failed')) {
+    const down = chosenMethod === 'iris' ? await irisTestServerDown() : null;
+    expect(down, 'payment provider refused the payment, but its test server is up — look at our code').toBeTruthy();
+    const note = `IRIS test server is down: ${down}. The order was saved and the failure page shown; the hand-off to IRIS itself was not tested.`;
+    test.info().annotations.push({ type: 'warning', description: note });
+    console.warn('⚠️  ' + note);
+    await expect(page.locator('h1')).toBeVisible();
+    return;
+  }
+
+  // ── 7. No provider configured → visible explanation, never a silent failure
   if (new URL(page.url()).host === siteHost) {
     await expect(page.locator('body')).toContainText('Онлайн плащането не е налично');
   }
 });
+
+/** Why IRIS's test server is not answering its API (local dev uses it), or null when it answers as normal. */
+async function irisTestServerDown() {
+  try {
+    const res = await fetch('https://dev.paybyclick.irispay.bg/backend/payment/status/healthcheck',
+                            { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(10000) });
+    return (res.headers.get('content-type') || '').includes('json') ? null : `HTTP ${res.status}, not an API answer`;
+  } catch (e) {
+    return `no answer (${e.message})`;
+  }
+}
 
 test('empty cart redirects to shop', async ({ page }) => {
   // Clear the session by visiting cart without adding anything

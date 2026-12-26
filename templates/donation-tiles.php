@@ -38,7 +38,8 @@ $_dt_label = 'text-transform:none;letter-spacing:normal;color:var(--text,#1a1916
             <span aria-hidden="true" style="display:block;padding:1rem 1.1rem 0;font-size:2rem;line-height:1;color:var(--teal,#0387A5);">♡</span>
             <?php endif; ?>
             <span style="display:flex;flex-direction:column;gap:.65rem;padding:1rem 1.1rem .25rem;">
-              <strong style="display:block;font-size:1.1rem;line-height:1.35;"><?= $_ch['title_html'] ?></strong>
+              <?php /* Without a photo or a heart above it, the title leaves room for the „✓ Избрано“ badge. */ ?>
+              <strong style="display:block;font-size:1.1rem;line-height:1.35;<?= $_ch['image'] === '' && !$_ch['general'] ? 'padding-right:5.5rem;' : '' ?>"><?= $_ch['title_html'] ?></strong>
               <?php if ($_ch['excerpt_html'] !== ''): ?>
               <span style="display:block;font-size:.95rem;line-height:1.55;color:var(--text-muted);"><?= $_ch['excerpt_html'] ?></span>
               <?php endif; ?>
