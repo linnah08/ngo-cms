@@ -83,7 +83,7 @@ final class DonationRecipientsTest extends TestCase
             // The donation form's lines are built in includes/donation.php (donation_lines_from_post()).
             $code = $f === 'donation/checkout.php' ? (string) file_get_contents("$root/includes/donation.php") : $src;
             if ($f === 'donation/checkout.php') $this->assertStringContainsString('donation_lines_from_post(', $src);
-            $this->assertStringContainsString('donation_recipient_clean(', $code, $f);
+            $this->assertMatchesRegularExpression('/donation_recipient_(offered_)?clean\(/', $code, $f);
             $this->assertStringContainsString("'recipient'", $code, $f);
             $this->assertStringContainsString('includes/site_extensions.php', $src, "$f loads the helpers itself (sites that keep an older config.php)");
         }

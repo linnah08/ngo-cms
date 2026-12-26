@@ -6,7 +6,9 @@
  * sum of the paid donation lines tagged with it (one payment may give to
  * several campaigns), plus older orders tagged as a whole (orders.campaign_id:
  * donations, and pledge orders of the old single campaign), so a payment is
- * counted once. Its public expenses are
+ * counted once, less the share the organisation keeps, if it keeps one
+ * (campaign_retention.php), plus what the site itself adds (site-extensions
+ * 'campaigns'). Its public expenses are
  * hand-typed rows plus volunteer expenses tagged with it — those only once
  * their report is reimbursed, and only as date, expense type and amount: never the
  * volunteer, the young person, the note or the receipt.
@@ -25,8 +27,13 @@ const CAMPAIGN_STATUSES = [
     'completed' => 'Завършена',
 ];
 
-/** The campaign 060_campaigns.sql made from the old single campaign. */
-const CAMPAIGN_LEGACY_SLUG = 'kampaniya';
+require_once __DIR__ . '/campaign_retention.php';
+
+/**
+ * The campaign 060_campaigns.sql made from the old single campaign. A site whose
+ * old campaign already has another address names it in site.config.php.
+ */
+if (!defined('CAMPAIGN_LEGACY_SLUG')) define('CAMPAIGN_LEGACY_SLUG', 'kampaniya');
 
 /**
  * Fill in the old single campaign's title, goal and state from its settings.
@@ -212,7 +219,7 @@ function order_campaign_share(array $order, int $id): ?float
 function campaign_orders(int $id, bool $paid_only = true): array
 {
     // MySQL keeps a JSON column as `"campaign_id": 12`, MariaDB as it was written (`"campaign_id":12`).
-    $sql = 'SELECT id, campaign_id, total_eur, items, payment_status FROM orders WHERE (campaign_id = ? OR items LIKE ? OR items LIKE ?)'
+    $sql = 'SELECT id, campaign_id, total_eur, items, payment_status, created_at FROM orders WHERE (campaign_id = ? OR items LIKE ? OR items LIKE ?)'
          . ($paid_only ? " AND payment_status = 'paid'" : '');
     $st = get_pdo()->prepare($sql);
     $st->execute([$id, '%"campaign\\_id":' . $id . '%', '%"campaign\\_id": ' . $id . '%']);
@@ -225,16 +232,64 @@ function campaign_orders(int $id, bool $paid_only = true): array
     return $out;
 }
 
+/**
+ * What the campaign has: donors' money less the share the organisation keeps
+ * (campaign_kept()), plus whatever the site adds that the share doesn't touch.
+ */
 function campaign_raised(int $id): float
 {
-    return round(array_sum(array_column(campaign_orders($id), 'campaign_share')), 2);
+    $m = campaign_money($id);
+    return round($m['gross'] - $m['kept'] + $m['extra'], 2);
+}
+
+/** Everything donors gave towards the campaign, before the organisation's share. */
+function campaign_raised_gross(int $id): float
+{
+    return campaign_money($id)['gross'];
+}
+
+/** What the organisation keeps from it (0 unless Админ → Кампании sets a percent). */
+function campaign_kept(int $id): float
+{
+    return campaign_money($id)['kept'];
+}
+
+/** @return array{gross:float, kept:float, extra:float} */
+function campaign_money(int $id): array
+{
+    $gross = $shared = $extra = 0.0;
+    foreach (campaign_orders($id) as $o) {
+        $gross += $o['campaign_share'];
+        if (campaign_retention_applies((string) $o['created_at'])) $shared += $o['campaign_share'];
+    }
+    $c = campaign_by_id($id);
+    foreach ($c ? campaign_extra_rows($c) : [] as $r) {
+        if (!$r['shared']) { $extra += $r['amount']; continue; }
+        $gross += $r['amount'];
+        if (campaign_retention_applies($r['date'])) $shared += $r['amount'];
+    }
+    $shared = round($shared, 2);
+    return ['gross' => round($gross, 2), 'kept' => round($shared - campaign_net($shared), 2), 'extra' => round($extra, 2)];
+}
+
+/**
+ * Money the site itself counts towards the campaign (site-extensions
+ * 'campaigns' → 'income'), as rows of campaign_donation_list(). Two more keys:
+ * 'shared' — the organisation's share applies to it, like to a donation — and
+ * 'undated' — its date is only a stand-in.
+ */
+function campaign_extra_rows(array $c): array
+{
+    require_once __DIR__ . '/site_extensions.php';
+    return site_campaign_income($c);
 }
 
 /**
  * Every paid donation counted towards the campaign, newest first, for its
  * admin page: online payments and the bank transfers typed in by hand. Each row:
- * date (Y-m-d H:i:s), name, kind ('online' | 'bank'), amount (this campaign's
- * part of the payment), order_id, and for a bank transfer the fields its
+ * date (Y-m-d H:i:s), name, kind ('online' | 'bank', or one of the site's own:
+ * campaign_extra_rows()), amount (this campaign's part of the payment, before
+ * the organisation's share), order_id, and for a bank transfer the fields its
  * Редактирай / Изтрий need (note, cert_number, cert_not_needed).
  *
  * @return list<array{date:string, name:string, kind:string, amount:float, order_id:?int, note:string, public_name?:string, cert_number:?string, cert_not_needed:bool}>
@@ -243,7 +298,9 @@ function campaign_donation_list(int $id): array
 {
     $pdo    = get_pdo();
     $orders = campaign_orders($id);
-    if (!$orders) return [];
+    $c      = campaign_by_id($id);
+    $extra  = $c ? campaign_extra_rows($c) : [];
+    if (!$orders) return campaign_donation_list_sort($extra);
     $ids  = array_map(fn($o) => (int) $o['id'], $orders);
     $in   = implode(',', array_fill(0, count($ids), '?'));
     $more = $pdo->prepare("SELECT o.id, o.type, o.customer_name, o.created_at, o.invoice_data, o.donation_cert_not_needed_at,
@@ -274,29 +331,33 @@ function campaign_donation_list(int $id): array
             'cert_not_needed' => !empty($r['donation_cert_not_needed_at']),
         ];
     }
-    return campaign_donation_list_sort($rows);
+    return campaign_donation_list_sort(array_merge($rows, $extra));
 }
 
 /**
  * What came in, month by month, for the campaign's public page: the
- * donations.
+ * donations, and beside them any money of the site's own that is not a
+ * donation ('extra': its kind => amount).
  * Reads the rows of campaign_donation_list() but gives out no
  * donor names — only the company names an admin typed in to be shown
- * ('public_name'). Newest month first; amounts are what donors paid.
+ * ('public_name'). Newest month first; amounts are what donors paid,
+ * before the organisation's share.
  *
- * @return list<array{month:string, donations:float, names:list<string>}> month is 'Y-m'
+ * @return list<array{month:string, donations:float, extra:array<string,float>, names:list<string>}> month is 'Y-m',
+ *         or '' for a site's own money whose day isn't known
  */
 function campaign_income_months(array $rows): array
 {
     $months = [];
     foreach ($rows as $r) {
-        $key = substr((string) $r['date'], 0, 7);
-        $months[$key] ??= ['month' => $key, 'donations' => 0.0, 'names' => []];
-        $months[$key]['donations'] += (float) $r['amount'];
+        $key = !empty($r['undated']) ? '' : substr((string) $r['date'], 0, 7);
+        $months[$key] ??= ['month' => $key, 'donations' => 0.0, 'extra' => [], 'names' => []];
+        if ($r['shared'] ?? true) $months[$key]['donations'] += (float) $r['amount'];
+        else $months[$key]['extra'][$r['kind']] = round(($months[$key]['extra'][$r['kind']] ?? 0.0) + (float) $r['amount'], 2);
         $name = (string) ($r['public_name'] ?? '');
         if ($name !== '' && !in_array($name, $months[$key]['names'], true)) $months[$key]['names'][] = $name;
     }
-    krsort($months);
+    krsort($months);   // '' (no month known) goes last
     return array_values(array_map(fn($m) => ['donations' => round($m['donations'], 2)] + $m, $months));
 }
 
@@ -313,7 +374,10 @@ function campaign_month_label(string $month, string $lang): string
 /** The „Вид“ column of campaign_donation_list() rows, in plain words. */
 function campaign_donation_kind_label(string $kind): string
 {
-    return ['online' => 'Онлайн', 'bank' => 'Банков превод'][$kind] ?? $kind;
+    $own = ['online' => 'Онлайн', 'bank' => 'Банков превод'];
+    if (isset($own[$kind])) return $own[$kind];
+    require_once __DIR__ . '/site_extensions.php';
+    return site_campaign_kind_label($kind, 'bg');
 }
 
 /** Newest first; on the same moment, the higher order first. */
@@ -628,7 +692,8 @@ function campaign_progress_html(array $c, float $raised, string $lang, bool $com
         . ' style="height:' . $h . ';background:#e6ebe9;border-radius:999px;overflow:hidden;">'
         . '<div style="height:100%;width:' . $pct . '%;background:var(--teal,#1f7a6d);border-radius:999px;"></div></div>'
         . '<p style="margin:.45rem 0 0;font-size:' . ($compact ? '.85rem' : '1rem') . ';"><strong>' . h(format_eur($raised)) . '</strong> '
-        . h(t_or('campaigns.of_goal', 'от {goal}', 'of {goal}', $lang, ['goal' => format_eur($goal)])) . ' · ' . $pct . '%</p>';
+        . h(t_or('campaigns.of_goal', 'от {goal}', 'of {goal}', $lang, ['goal' => format_eur($goal)])) . ' · ' . $pct . '%</p>'
+        . campaign_retention_note_html($lang, $compact);
 }
 
 // ── Admin helpers ────────────────────────────────────────────────────────────

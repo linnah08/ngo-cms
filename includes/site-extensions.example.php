@@ -41,6 +41,9 @@ return [
             // details and numbering) on a page of the site's own. Админ →
             // Сертификат за дарение then leaves it out and links there instead.
             // 'certificates_url' => '/partner/cert.php',
+            // Optional: donors can't pick it for a general donation; it gets only
+            // what is given to a campaign whose recipient it is (Админ → Кампании).
+            // 'campaigns_only' => true,
         ],
     ],
 
@@ -56,6 +59,28 @@ return [
     // many of the product each order has (bookmarkable: /admin/orders.php?product=<id>).
     'order_filters' => [
         'big_orders' => ['label' => 'Над 100 €', 'where' => 'total_eur >= ?', 'params' => [100]],
+    ],
+
+    // Lines of the site's own in the main monthly report — sales it records in a
+    // place of its own rather than as orders. A line needs a date, a label and an
+    // amount; number, status, customer and recipient are optional.
+    'report_rows' => static function (int $year, int $month): array {
+        return []; // [['date' => '2026-05-03', 'label' => 'Базар', 'amount' => 120.0, 'status' => 'Платена']]
+    },
+
+    // Money and settings of the site's own on campaigns (Админ → Кампании).
+    'campaigns' => [
+        // Counted towards the campaign beside its donations. shared: the percent
+        // the organisation keeps applies to it, like to a donation (default true).
+        // undated: the date is only a stand-in, shown as „За целия период“.
+        'income' => static function (array $campaign): array {
+            return []; // [['date' => '2026-05-03 12:00:00', 'name' => 'Базар', 'kind' => 'bazaar', 'amount' => 120.0, 'shared' => false]]
+        },
+        'kinds' => ['bazaar' => ['label_bg' => 'От базари', 'label_en' => 'From bazaars']],
+        // Its own card in the campaign's form: form(campaign, posted) returns the
+        // HTML; check(posted, id, campaign) throws InvalidArgumentException with a
+        // message in plain words, or returns what save(id, checked) then stores.
+        // 'form' => …, 'check' => …, 'save' => …,
     ],
 
     // Extra files for Админ → Месечен отчет and the monthly report email.

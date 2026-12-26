@@ -339,7 +339,7 @@ function donation_lines_from_post(array $post, string $lang): array {
             } else {
                 $r = $post['donation_recipient'] ?? null;
                 $lines[] = ['type' => 'donation', 'amount_eur' => $amount,
-                            'recipient' => donation_recipient_clean(is_string($r) && !str_starts_with($r, 'campaign:') ? $r : null)];
+                            'recipient' => donation_recipient_offered_clean(is_string($r) && !str_starts_with($r, 'campaign:') ? $r : null)];
             }
         }
     }

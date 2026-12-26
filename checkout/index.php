@@ -440,7 +440,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($donation_amount < 1.0) { $donation_amount = 0.0; }
         if ($donation_amount > 0) {
             // Only asked when the site lists more than one recipient.
-            $donation_recipient = donation_recipient_clean($_POST['donation_recipient'] ?? null);
+            $donation_recipient = donation_recipient_offered_clean($_POST['donation_recipient'] ?? null);
             $items_json[] = [
                 'type'         => 'donation',
                 'name_bg'      => 'Дарение за ' . donation_recipient_order_label($donation_recipient, 'bg'),

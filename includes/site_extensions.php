@@ -11,6 +11,8 @@
  *   'roles'          => admin roles of its own (see site_admin_roles())
  *   'order_filters'  => filter buttons on Админ → Поръчки (site_order_filters())
  *   'reports'        => extra monthly report files (site_reports())
+ *   'report_rows'    => its own lines in the main monthly report (site_report_rows())
+ *   'campaigns'      => its own money and settings on a campaign (site_campaign_extension())
  *   'document_types' => its own document kinds and numbering (site_document_types())
  *   'admin_nav'      => its own links in the admin menu (site_admin_nav())
  *   'footer_partial' => its own PHP file(s) shown above the footer (site_footer_partials())
@@ -356,6 +358,7 @@ function donation_recipients(): array
         'order_label_bg' => $site_bg,
         'order_label_en' => $site_en,
         'certificates_url' => '',
+        'campaigns_only' => false,
         'default'    => true,
     ]];
 
@@ -384,6 +387,7 @@ function donation_recipients(): array
             'order_label_bg' => $order_bg ?: $label_bg,
             'order_label_en' => $order_en ?: ($order_bg ?: $label_en),
             'certificates_url' => site_extension_local_path($r['certificates_url'] ?? null) ?? '',
+            'campaigns_only' => !empty($r['campaigns_only']),
             'default'    => !empty($r['default']),
         ];
     }
@@ -439,7 +443,23 @@ function donation_recipient_keys(): array
     return array_keys(donation_recipients());
 }
 
-/** Do donors choose a recipient? Only when the site lists more than one. */
+/**
+ * The recipients a donor picks from for a general donation: all but those that
+ * get donations only through a campaign ('campaigns_only'). The default one is
+ * always there, so the list is never empty.
+ */
+function donation_recipients_offered(): array
+{
+    return array_filter(donation_recipients(), static fn($r) => !$r['campaigns_only'] || $r['default']);
+}
+
+/** The recipient a donor picked for a general donation, or the default when it isn't one they may pick. */
+function donation_recipient_offered_clean(mixed $value): string
+{
+    return is_string($value) && isset(donation_recipients_offered()[$value]) ? $value : donation_recipient_default();
+}
+
+/** Does the site have more than one recipient? (Donors choose only among donation_recipients_offered().) */
 function donation_recipients_choosable(): bool
 {
     return count(donation_recipients()) > 1;
@@ -643,6 +663,110 @@ function site_report_summary(string $key, int $year, int $month): string
         return trim((string) $fn($year, $month));
     } catch (Throwable $e) {
         error_log("site_extensions: report '$key' summary failed — " . $e->getMessage());
+        return '';
+    }
+}
+
+/**
+ * Lines a site adds to the main monthly report itself — sales recorded in a
+ * place of its own, not as orders ('report_rows', a function of the year and
+ * month). Each row needs a date (Y-m-d), a label and an amount; a broken one is
+ * logged and skipped, and a function that fails adds nothing.
+ *
+ * @return list<array{date:string, number:string, label:string, status:string, amount:float, customer:string, recipient:string}>
+ */
+function site_report_rows(int $year, int $month): array
+{
+    $fn = site_extensions()['report_rows'] ?? null;
+    if ($fn === null) return [];
+    try {
+        if (!is_callable($fn)) throw new UnexpectedValueException('is not a function');
+        $rows = $fn($year, $month);
+        if (!is_array($rows)) throw new UnexpectedValueException('did not return a list');
+    } catch (Throwable $e) {
+        error_log("site_extensions: 'report_rows' failed — " . $e->getMessage());
+        return [];
+    }
+    $out = [];
+    foreach ($rows as $r) {
+        if (!is_array($r) || !preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) ($r['date'] ?? '')) || trim((string) ($r['label'] ?? '')) === '' || !is_numeric($r['amount'] ?? null)) {
+            error_log("site_extensions: a line of 'report_rows' needs a date, a label and an amount — skipped");
+            continue;
+        }
+        $out[] = ['date' => $r['date'], 'number' => (string) ($r['number'] ?? ''), 'label' => trim((string) $r['label']),
+                  'status' => (string) ($r['status'] ?? 'Платена'), 'amount' => round((float) $r['amount'], 2),
+                  'customer' => (string) ($r['customer'] ?? ''), 'recipient' => (string) ($r['recipient'] ?? '')];
+    }
+    return $out;
+}
+
+// ── Campaigns ────────────────────────────────────────────────────────────────
+
+/**
+ * What a site adds to its campaigns ('campaigns'), every part optional:
+ *   'income' => fn(array $campaign): array  money counted towards the campaign that
+ *               is not a donation line for it (site_campaign_income())
+ *   'kinds'  => [kind => ['label_bg' => …, 'label_en' => …]]  the names of that money
+ *   'form'   => fn(array $campaign, array $post): string  its own card (HTML) in the
+ *               campaign's form in Админ → Кампании; $post is what was typed when a save is refused
+ *   'check'  => fn(array $post, ?int $id, array $campaign): mixed  checks its fields; throws
+ *               InvalidArgumentException with a message in plain words to refuse the save
+ *   'save'   => fn(int $id, mixed $checked): void  saves what 'check' returned
+ */
+function site_campaign_extension(string $part): mixed
+{
+    $ext = site_extensions()['campaigns'] ?? [];
+    if (!is_array($ext)) return null;
+    $v = $ext[$part] ?? null;
+    return $part === 'kinds' ? (is_array($v) ? $v : []) : (is_callable($v) ? $v : null);
+}
+
+/**
+ * The site's own money for a campaign, as rows of campaign_donation_list().
+ * 'shared' (default true) — the share the organisation keeps applies to it.
+ */
+function site_campaign_income(array $campaign): array
+{
+    $fn = site_campaign_extension('income');
+    if ($fn === null) return [];
+    try {
+        $rows = $fn($campaign);
+        if (!is_array($rows)) throw new UnexpectedValueException('did not return a list');
+    } catch (Throwable $e) {
+        error_log("site_extensions: 'campaigns' income failed — " . $e->getMessage());
+        return [];
+    }
+    $out = [];
+    foreach ($rows as $r) {
+        if (!is_array($r) || !is_numeric($r['amount'] ?? null) || !is_string($r['kind'] ?? null) || strtotime((string) ($r['date'] ?? '')) === false) {
+            error_log("site_extensions: a row of 'campaigns' income needs a date, a kind and an amount — skipped");
+            continue;
+        }
+        $out[] = ['date' => (string) $r['date'], 'name' => (string) ($r['name'] ?? ''), 'kind' => $r['kind'], 'amount' => round((float) $r['amount'], 2),
+                  'order_id' => isset($r['order_id']) ? (int) $r['order_id'] : null, 'note' => (string) ($r['note'] ?? ''),
+                  'public_name' => '', 'cert_number' => null, 'cert_not_needed' => false,
+                  'shared' => (bool) ($r['shared'] ?? true), 'undated' => !empty($r['undated'])];
+    }
+    return $out;
+}
+
+/** The name of one of the site's own kinds of campaign money. */
+function site_campaign_kind_label(string $kind, string $lang): string
+{
+    $k  = site_campaign_extension('kinds')[$kind] ?? [];
+    $bg = trim((string) ($k['label_bg'] ?? '')) ?: $kind;
+    return $lang === 'en' ? (trim((string) ($k['label_en'] ?? '')) ?: $bg) : $bg;
+}
+
+/** The site's own card in the campaign's form, or ''. */
+function site_campaign_form(array $campaign, array $post = []): string
+{
+    $fn = site_campaign_extension('form');
+    if ($fn === null) return '';
+    try {
+        return (string) $fn($campaign, $post);
+    } catch (Throwable $e) {
+        error_log("site_extensions: 'campaigns' form failed — " . $e->getMessage());
         return '';
     }
 }

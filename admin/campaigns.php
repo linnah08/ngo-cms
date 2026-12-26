@@ -26,6 +26,8 @@ require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/donation.php';          // d
 $page_head_extra = tinymce_script_tag();
 $form_errors = [];
 $form        = null;   // the campaign being edited (row or posted values)
+$form_post   = [];     // everything posted, when the save was refused (for the site's own card)
+$retention   = null;   // the kept-percentage form when it was refused: what was typed and why
 $bd_errors   = [];     // the bank-transfer donation form: field => message
 $bd_edit     = null;   // the hand-entered donation being changed (campaign_bank_donation_get())
 $bd_values   = ['name' => '', 'amount' => '', 'date' => date('Y-m-d'), 'email' => '', 'note' => '',
@@ -54,6 +56,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             : 'Запазено: дарителите избират само между отворените кампании.');
         header('Location: ' . $back);
         exit;
+    }
+
+    // „Процент, който организацията задържа“: both fields are checked first, so one mistake never saves half the form.
+    if ($action === 'retention') {
+        $pct  = trim(is_string($_POST['retention_pct'] ?? null) ? $_POST['retention_pct'] : '');
+        $from = trim(is_string($_POST['retention_from'] ?? null) ? $_POST['retention_from'] : '');
+        $retention = ['pct' => $pct, 'from' => $from, 'pct_error' => campaign_retention_error($pct), 'from_error' => campaign_retention_from_error($from)];
+        if ($retention['pct_error'] === null && $retention['from_error'] === null) {
+            setting_set(CAMPAIGN_RETENTION_SETTING, (string) (int) $pct);
+            setting_set(CAMPAIGN_RETENTION_FROM_SETTING, $from);
+            flash_set('success', (int) $pct === 0 ? 'Запазено. Организацията не задържа процент: сумите се показват цели.'
+                : 'Запазено. Организацията задържа ' . (int) $pct . '% от даренията' . ($from !== '' ? ' от ' . date('d.m.Y', strtotime($from)) . ' нататък. По-старите се броят изцяло.' : '.'));
+            header('Location: ' . $back);
+            exit;
+        }
     }
 
     if ($action === 'delete') {
@@ -169,7 +186,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 if ($t['key'] !== '' && ($t['key'][0] === 'n' || isset($saved_keys[$t['key']]))) $listed_keys[$t['key']] = true;
             }
             campaign_expenses_clean($rows, $listed_keys + $saved_keys);
+            $site_check  = site_campaign_extension('check');   // the site's own fields
+            $site_values = $site_check !== null ? $site_check($_POST, $id, $data) : null;
             $id = campaign_save($data, $id);
+            if (($site_save = site_campaign_extension('save')) !== null) $site_save($id, $site_values);
             $keep = [];
             foreach ($rows as $r) if (isset($saved_keys[$r['type']])) $keep[] = $saved_keys[$r['type']];
             $ids = campaign_expense_types_save(get_pdo(), $id, $types, $keep) + $saved_keys;
@@ -182,6 +202,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } catch (InvalidArgumentException $e) {
             $form_errors[] = $e->getMessage();
             $form = $data + ['id' => $id, 'expenses' => $rows, 'types' => $types];
+            $form_post = $_POST;
         }
     }
 }
@@ -268,6 +289,8 @@ require_once $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/admin-header.php';
       <?php endif; ?>
     </div>
   </div>
+
+  <?= site_campaign_form($form, $form_post) ?>
 
   <div style="<?= $card ?>">
     <label style="<?= $lbl ?>" for="image">Снимка <span style="font-weight:400;color:#64748b;">— по желание</span></label>
@@ -497,6 +520,9 @@ require_once $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/admin-header.php';
     </tr></tfoot>
   </table>
   </div>
+  <?php $cd_money = campaign_money((int) $form['id']); if ($cd_money['kept'] > 0): ?>
+  <p style="margin:.75rem 0 0;font-size:.9rem;">Към кампанията отиват <strong><?= h(format_eur(campaign_raised((int) $form['id']))) ?></strong>: организацията задържа <?= h(format_eur($cd_money['kept'])) ?> (<?= campaign_retention_pct() ?>%<?= campaign_retention_from() !== '' ? ' от даренията от ' . h(date('d.m.Y', strtotime(campaign_retention_from()))) . ' нататък' : '' ?>).</p>
+  <?php endif; ?>
   <form id="form-bd-delete" method="post" style="display:none;">
     <?= csrf_field() ?><input type="hidden" name="action" value="bank_donation_delete">
     <input type="hidden" name="campaign_id" value="<?= (int) $form['id'] ?>"><input type="hidden" name="order_id" value="">
@@ -652,6 +678,27 @@ require_once $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/admin-header.php';
 </div>
 <p style="margin:0 0 1rem;color:#64748b;font-size:.9rem;">Всяка кампания има своя страница с цел, напредък, бутон „Дари“ и списък с разходите. Активните се показват и на началната страница.</p>
 
+<?php $_rt_pct = campaign_retention_pct();
+$_rt = $retention ?? ['pct' => (string) $_rt_pct, 'from' => campaign_retention_from(), 'pct_error' => null, 'from_error' => null];
+$_rt_bad = $_rt['pct_error'] !== null || $_rt['from_error'] !== null; ?>
+<form method="post" novalidate style="<?= $card ?><?= $_rt_bad ? 'border:2px solid #c0392b;' : '' ?>">
+  <?= csrf_field() ?><input type="hidden" name="action" value="retention">
+  <input type="hidden" name="return_status" value="<?= h($f_status) ?>">
+  <h2 style="margin:0 0 .5rem;font-size:1.05rem;">Процент, който организацията задържа от даренията</h2>
+  <p id="retention_help" style="margin:0 0 .75rem;font-size:.85rem;color:#64748b;">Ако част от всяко дарение остава за дейността на организацията, въведи колко процента. Сумите на всички кампании се показват след него, а на страниците им пише защо. 0 = не се задържа нищо. С дата се отнася само за даренията от нея нататък; без дата — за всички.</p>
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),220px));gap:.75rem 1rem;align-items:start;">
+    <div><label for="retention_pct" style="<?= $lbl ?>">Процент (%)</label>
+      <input id="retention_pct" name="retention_pct" type="text" inputmode="numeric" value="<?= h($_rt['pct']) ?>" aria-describedby="retention_help<?= $_rt['pct_error'] !== null ? ' retention_error' : '' ?>"<?= $_rt['pct_error'] !== null ? ' aria-invalid="true"' : '' ?>
+             style="<?= $inp ?>min-height:44px;<?= $_rt['pct_error'] !== null ? 'border:2px solid #c0392b;' : '' ?>">
+      <?php if ($_rt['pct_error'] !== null): ?><p id="retention_error" role="alert" style="margin:.3rem 0 0;color:#7a2318;font-weight:600;font-size:.88rem;">⚠ <?= h($_rt['pct_error']) ?></p><?php endif; ?></div>
+    <div><label for="retention_from" style="<?= $lbl ?>">От дата <span style="font-weight:400;color:#64748b;">— по желание</span></label>
+      <input id="retention_from" name="retention_from" type="date" value="<?= h($_rt['from']) ?>" aria-describedby="retention_help<?= $_rt['from_error'] !== null ? ' retention_from_error' : '' ?>"<?= $_rt['from_error'] !== null ? ' aria-invalid="true"' : '' ?>
+             style="<?= $inp ?>min-height:44px;<?= $_rt['from_error'] !== null ? 'border:2px solid #c0392b;' : '' ?>">
+      <?php if ($_rt['from_error'] !== null): ?><p id="retention_from_error" role="alert" style="margin:.3rem 0 0;color:#7a2318;font-weight:600;font-size:.88rem;">⚠ <?= h($_rt['from_error']) ?></p><?php endif; ?></div>
+  </div>
+  <button type="submit" class="btn btn--outline" style="margin-top:.75rem;">Запази</button>
+</form>
+
 <form method="post" style="<?= $card ?>">
   <?= csrf_field() ?><input type="hidden" name="action" value="general_donations">
   <input type="hidden" name="return_status" value="<?= h($f_status) ?>">
@@ -679,7 +726,7 @@ require_once $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/admin-header.php';
   <thead><tr style="text-align:left;border-bottom:2px solid #e2e8f0;">
     <th style="padding:.6rem;width:2rem;"><input type="checkbox" id="select-all" aria-label="Избери всички"></th>
     <th style="padding:.6rem;">Кампания</th>
-    <th style="padding:.6rem;">Събрани / цел</th>
+    <th style="padding:.6rem;">Събрани / цел<?php if ($_rt_pct > 0): ?> <span style="font-weight:400;color:#64748b;">(след <?= $_rt_pct ?>%)</span><?php endif; ?></th>
     <th style="padding:.6rem;">Крайна дата</th>
     <th style="padding:.6rem;">Състояние</th>
     <th style="padding:.6rem;"><span class="sr-only">Действия</span></th>
@@ -687,6 +734,7 @@ require_once $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/admin-header.php';
   <tbody>
   <?php foreach ($campaigns as $c):
       $raised  = campaign_raised((int) $c['id']);
+      $gross   = $_rt_pct > 0 ? campaign_raised_gross((int) $c['id']) : 0.0;
       $expired = $c['status'] === 'active' && !campaign_is_open($c);
       [$badge, $fg, $bg] = $expired ? ['Активна, но изтекла', '#92400e', '#fef3c7']
           : ['active' => ['Активна', '#065f46', '#d1fae5'], 'draft' => ['Чернова', '#475569', '#f1f5f9'], 'completed' => ['Завършена', '#1e3a8a', '#dbeafe']][$c['status']]; ?>
@@ -695,7 +743,7 @@ require_once $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/admin-header.php';
       <td style="padding:.6rem;"><a href="/admin/campaigns.php?edit=<?= (int) $c['id'] ?>" style="font-weight:600;"><?= h($c['title']) ?></a>
         <div style="font-size:.8rem;color:#64748b;">/kampanii/<?= h($c['slug']) ?>/</div></td>
       <td style="padding:.6rem;white-space:nowrap;"><?= h(format_eur($raised)) ?> / <?= h(format_eur((float) $c['goal_eur'])) ?>
-        <div style="font-size:.8rem;color:#64748b;"><?= campaign_progress_pct($raised, (float) $c['goal_eur']) ?>%</div></td>
+        <div style="font-size:.8rem;color:#64748b;"><?= campaign_progress_pct($raised, (float) $c['goal_eur']) ?>%<?= $gross > 0 ? ' · дарени ' . h(format_eur($gross)) : '' ?></div></td>
       <td style="padding:.6rem;white-space:nowrap;"><?= $c['end_date'] ? h(date('d.m.Y', strtotime($c['end_date']))) : '—' ?></td>
       <td style="padding:.6rem;"><span style="display:inline-block;padding:.15rem .55rem;border-radius:999px;font-size:.8rem;font-weight:600;color:<?= $fg ?>;background:<?= $bg ?>;"><?= h($badge) ?></span></td>
       <td style="padding:.6rem;white-space:nowrap;">

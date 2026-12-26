@@ -288,7 +288,11 @@ function shared_stock_sync(PDO $pdo, bool $force = false): void
 {
     $c = shared_stock_config();
     if (!$c || (!$c['variants'] && !$c['products'])) return;
-    if (!$force && function_exists('setting_get')) {
+    if (!$force) {
+        // get_pdo() runs this before most pages load settings.php. Checking for
+        // setting_get() instead of loading it skipped the hourly limit on those
+        // pages, so every page view waited on the home site.
+        if (!function_exists('setting_get')) require_once __DIR__ . '/settings.php';
         if (time() - (int) setting_get('shared_stock_synced_at', '0') < SHARED_STOCK_SYNC_EVERY) return;
         setting_set('shared_stock_synced_at', (string) time());
     }

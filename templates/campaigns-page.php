@@ -39,6 +39,9 @@ if ($_cp_slug !== '') {
     $_cp_open     = campaign_is_open($campaign);
     $_cp_raised   = campaign_raised((int) $campaign['id']);
     $_cp_income   = campaign_income_months(campaign_donation_list((int) $campaign['id']));
+    $_cp_money    = campaign_money((int) $campaign['id']);
+    // More than plain donations (a share kept, or money of the site's own): the list then says what is what.
+    $_cp_split    = $_cp_money['kept'] > 0 || $_cp_money['extra'] > 0;
     $_cp_expenses = campaign_public_expenses((int) $campaign['id']);
     $_cp_spent    = array_sum(array_column($_cp_expenses, 'amount'));
     $_cp_title    = campaign_title($campaign, $lang);
@@ -98,12 +101,31 @@ if ($_cp_slug !== '') {
         <ul style="list-style:none;margin:.75rem 0 0;padding:0;">
           <?php foreach ($_cp_income as $_m): ?>
           <li style="padding:.6rem 0;border-bottom:1px solid #eef1f0;">
-            <span style="display:flex;flex-wrap:wrap;gap:.25rem 1rem;"><strong><?= h(campaign_month_label($_m['month'], $lang)) ?></strong><span style="flex:0 0 auto;margin-left:auto;font-variant-numeric:tabular-nums;"><?= h(format_eur($_m['donations'])) ?></span></span>
+            <?php $_m_name = $_m['month'] !== '' ? h(campaign_month_label($_m['month'], $lang)) : te('campaigns.income_undated', 'За целия период', 'Whole period', $lang); ?>
+            <?php if (!$_m['extra']): ?>
+            <span style="display:flex;flex-wrap:wrap;gap:.25rem 1rem;"><strong><?= $_m_name ?></strong><span style="flex:0 0 auto;margin-left:auto;font-variant-numeric:tabular-nums;"><?= h(format_eur($_m['donations'])) ?></span></span>
+            <?php else: ?>
+            <strong style="display:block;"><?= $_m_name ?></strong>
+            <?php if ($_m['donations'] > 0): ?>
+            <span style="display:flex;flex-wrap:wrap;gap:.25rem 1rem;"><span><?= te('campaigns.income_donations', 'Дарения', 'Donations', $lang) ?></span><span style="flex:0 0 auto;margin-left:auto;font-variant-numeric:tabular-nums;"><?= h(format_eur($_m['donations'])) ?></span></span>
+            <?php endif; ?>
+            <?php foreach ($_m['extra'] as $_kind => $_sum): ?>
+            <span style="display:flex;flex-wrap:wrap;gap:.25rem 1rem;"><span><?= h(site_campaign_kind_label((string) $_kind, $lang)) ?></span><span style="flex:0 0 auto;margin-left:auto;font-variant-numeric:tabular-nums;"><?= h(format_eur($_sum)) ?></span></span>
+            <?php endforeach; ?>
+            <?php endif; ?>
             <?php if ($_m['names']): ?>
             <span style="display:block;color:var(--text-muted);font-size:.9rem;overflow-wrap:anywhere;"><?= te('campaigns.income_names', 'С подкрепата на', 'With the support of', $lang) ?> <?= h(implode(', ', $_m['names'])) ?></span>
             <?php endif; ?>
           </li>
           <?php endforeach; ?>
+          <?php if ($_cp_split):
+              $_cp_extra = [];
+              foreach ($_cp_income as $_m) foreach ($_m['extra'] as $_kind => $_sum) $_cp_extra[$_kind] = ($_cp_extra[$_kind] ?? 0.0) + $_sum;
+              $_cp_li = '<li style="display:flex;flex-wrap:wrap;gap:.25rem 1rem;padding:.4rem 0 0;"><span>%s</span><span style="flex:0 0 auto;margin-left:auto;font-variant-numeric:tabular-nums;">%s</span></li>';
+              printf($_cp_li, te('campaigns.income_donations_total', 'Общо дарения', 'Donations in total', $lang), h(format_eur($_cp_money['gross'])));
+              if ($_cp_money['kept'] > 0) printf($_cp_li, te('campaigns.income_kept', 'За дейността на организацията', 'For the organisation’s running costs', $lang), h('−' . format_eur($_cp_money['kept'])));
+              foreach ($_cp_extra as $_kind => $_sum) printf($_cp_li, h(site_campaign_kind_label((string) $_kind, $lang)), h(format_eur($_sum)));
+          endif; ?>
           <li style="display:flex;flex-wrap:wrap;gap:.25rem 1rem;padding:.6rem 0 0;font-weight:700;">
             <span><?= te('campaigns.income_total', 'Общо за кампанията', 'Total for the campaign', $lang) ?></span>
             <span style="margin-left:auto;font-variant-numeric:tabular-nums;"><?= h(format_eur($_cp_raised)) ?></span>

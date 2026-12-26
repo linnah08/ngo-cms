@@ -8,8 +8,8 @@
  * donation_path('form'); the reasons are shown inside the form (announced and
  * focused) and what they typed is filled back in.
  *
- * With open campaigns the form starts with them: the donor ticks one or more,
- * an amount each (campaign_pick[], campaign_amount[<slug>]), and — unless
+ * With open campaigns they come first, as tiles above the form
+ * (templates/donation-tiles.php): the donor ticks one or more, an amount each (campaign_pick[], campaign_amount[<slug>]), and — unless
  * Admin → Кампании turns general donations off — „Обща подкрепа“ (general_pick,
  * amount, donation_recipient). One payment covers them all
  * (donation_lines_from_post()). Without an open campaign it is one general
@@ -59,7 +59,7 @@ if ($_don_campaigns) {
     $_don_amounts = (array) ($_don_old['campaign_amount'] ?? []);
     if (isset($_legacy) && $_legacy !== '' && !$_don_amounts) $_don_amounts[$_legacy] = $_don_old['amount'] ?? '';
     foreach ($_don_campaigns as $_c) {
-        $_ex = campaign_excerpt($_c, $lang, 110);
+        $_ex = campaign_excerpt($_c, $lang, 160);
         $_don_choices[] = [
             'key' => 'c-' . $_c['slug'], 'general' => false,
             'pick_name' => 'campaign_pick[]', 'pick_value' => $_c['slug'],
@@ -69,6 +69,7 @@ if ($_don_campaigns) {
             'amount' => is_scalar($_don_amounts[$_c['slug']] ?? null) ? (string) $_don_amounts[$_c['slug']] : '',
             'title_html' => h(campaign_title($_c, $lang)), 'title_text' => campaign_title($_c, $lang),
             'excerpt_html' => h($_ex), 'more_url' => campaign_path($_c, $lang),
+            'image' => (string) $_c['image'], 'progress_html' => campaign_progress_html($_c, campaign_raised((int) $_c['id']), $lang, true),
         ];
     }
     if ($_don_opts['general']) {
@@ -81,14 +82,18 @@ if ($_don_campaigns) {
             'title_html' => te('donation.general.title', 'Обща подкрепа за организацията', 'General support for the organisation', $lang),
             'title_text' => t_or('donation.general.title', 'Обща подкрепа за организацията', 'General support for the organisation', $lang),
             'excerpt_html' => te('donation.general.hint', 'За цялата дейност на {site}, не за определена кампания.', 'For all the work of {site}, not one particular campaign.', $lang, ['site' => $_site]),
-            'more_url' => '',
+            'more_url' => '', 'image' => '', 'progress_html' => '',
         ];
     }
 }
+$_don_sr_only = 'position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;';
 $_donation_pay_default = isset($_donation_pay_methods[$_don_old['payment_method'] ?? ''])
     ? $_don_old['payment_method']
     : array_key_first($_donation_pay_methods);
 ?>
+<?php if ($_don_choices) require __DIR__ . '/donation-tiles.php'; ?>
+<section id="donation" class="section section--teal" aria-label="<?= h(t_or('donation.form_label', 'Форма за дарение', 'Donation form', $lang)) ?>">
+<div class="container">
 <style>@media(max-width:640px){.company-fields-grid{grid-template-columns:1fr!important;}}</style>
 <?php /* color: the form sits in a teal section whose white text would otherwise make its headings invisible. */ ?>
 <form method="POST" action="/donation/checkout.php" id="donationForm"
@@ -131,81 +136,54 @@ $_donation_pay_default = isset($_donation_pay_methods[$_don_old['payment_method'
       <span aria-hidden="true" style="position:absolute;right:.85rem;top:50%;transform:translateY(-50%);font-weight:600;color:var(--text-muted);pointer-events:none;">€</span>
     </div>
   </div>
-  <?php else: /* Campaigns first: tick one or more, an amount each; then (if allowed) general support. */ ?>
-  <fieldset id="donChoices" style="border:none;padding:0;margin:0 0 1.5rem;min-width:0;">
-    <legend style="font-weight:700;font-size:1rem;display:block;margin-bottom:.25rem;padding:0;">
-      <?= te('donation.campaigns.legend', 'За какво даряваш', 'What you are giving to', $lang) ?>
-    </legend>
-    <p style="margin:0 0 .75rem;font-size:.85rem;color:var(--text-muted);">
-      <?= te('donation.campaigns.hint', 'Можеш да избереш няколко кампании — всяка със своя сума. Плащаш веднъж.', 'You can pick several campaigns, each with its own amount. You pay once.', $lang) ?>
+  <?php else: /* The choices are the tiles above: here, what was picked and the total. */ ?>
+  <div style="margin:0 0 1.5rem;padding:.9rem 1rem;border-radius:var(--radius);background:#eef6f5;">
+    <h2 style="margin:0;font-size:1.05rem;color:var(--text,#1a1916);"><?= te('donation.summary.title', 'Твоето дарение', 'Your donation', $lang) ?></h2>
+    <ul data-don-summary style="margin:.4rem 0 0;padding-left:1.2rem;font-size:.95rem;"></ul>
+    <p data-don-total style="margin:.4rem 0 0;font-weight:700;"></p>
+    <p data-don-empty style="margin:.4rem 0 0;font-size:.95rem;">
+      <?= te('donation.summary.empty', 'Още няма избрано за какво даряваш.', 'You have not picked what to give to yet.', $lang) ?>
+      <a href="#donChoicesLegend" style="font-weight:600;color:var(--teal);"><?= te('donation.summary.pick', 'Избери отгоре', 'Pick above', $lang) ?></a>
     </p>
-    <div style="display:grid;gap:.6rem;">
-    <?php foreach ($_don_choices as $_ch):
-        $_ch_id  = 'donC-' . $_ch['key'];
-        $_ch_box = $_ch_id . '-amount'; ?>
-      <div style="border:2px solid var(--border);border-radius:var(--radius);padding:.75rem .85rem;">
-        <label for="<?= h($_ch_id) ?>" style="display:flex;gap:.65rem;align-items:flex-start;cursor:pointer;min-height:44px;text-transform:none;letter-spacing:normal;font-weight:400;">
-          <input type="checkbox" id="<?= h($_ch_id) ?>" name="<?= h($_ch['pick_name']) ?>" value="<?= h($_ch['pick_value']) ?>"
-                 data-don-pick aria-controls="<?= h($_ch_box) ?>" <?= $_ch['ticked'] ? 'checked' : '' ?>
-                 style="flex:none;width:1.3rem;height:1.3rem;margin:.1rem 0 0;accent-color:var(--teal);">
-          <span style="min-width:0;">
-            <strong style="display:block;font-size:.95rem;"><?= $_ch['title_html'] ?></strong>
-            <?php if ($_ch['excerpt_html'] !== ''): ?>
-            <span style="display:block;font-size:.85rem;color:var(--text-muted);margin-top:.15rem;"><?= $_ch['excerpt_html'] ?></span>
-            <?php endif; ?>
-          </span>
-        </label>
-        <?php if ($_ch['more_url'] !== ''): ?>
-        <p style="margin:.25rem 0 0 1.95rem;font-size:.85rem;">
-          <a href="<?= h($_ch['more_url']) ?>" target="_blank" rel="noopener" style="display:inline-block;padding:.6rem 0;"><?= te('donation.recipient_more', 'Научете повече', 'Learn more', $lang) ?><span style="position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;"> — <?= h($_ch['title_text']) ?> (<?= h(t_or('donation.new_tab', 'отваря се в нов прозорец', 'opens in a new tab', $lang)) ?>)</span></a>
-        </p>
-        <?php endif; ?>
-        <div id="<?= h($_ch_box) ?>" data-don-box style="margin:.5rem 0 0 1.95rem;">
-          <label for="<?= h($_ch_id . '-sum') ?>" style="display:block;font-weight:600;font-size:.85rem;margin-bottom:.25rem;">
-            <?= $_ch['general'] ? te('donation.amount', 'Сума', 'Amount', $lang) : te('donation.campaigns.amount', 'Сума за тази кампания', 'Amount for this campaign', $lang) ?> (€)
-          </label>
-          <div style="position:relative;max-width:14rem;">
-            <input type="number" id="<?= h($_ch_id . '-sum') ?>" name="<?= h($_ch['amount_name']) ?>" min="1" max="50000" step="1" inputmode="numeric"
-                   value="<?= h($_ch['amount']) ?>" data-don-sum <?= $_ch['focus'] ? 'autofocus' : '' ?>
-                   placeholder="<?= h(t_or('donation.amount_ph', 'напр. 20', 'e.g. 20')) ?>"
-                   style="width:100%;box-sizing:border-box;padding-right:2.5rem;min-height:44px;">
-            <span aria-hidden="true" style="position:absolute;right:.85rem;top:50%;transform:translateY(-50%);font-weight:600;color:var(--text-muted);pointer-events:none;">€</span>
-          </div>
-          <?php if ($_ch['general']): ?>
-          <div style="margin-top:.75rem;">
-            <?php $_dr_selected = $_don_old['donation_recipient'] ?? null; require $_SERVER['DOCUMENT_ROOT'] . '/templates/donation-recipients.php'; ?>
-          </div>
-          <?php endif; ?>
-        </div>
-      </div>
-    <?php endforeach; ?>
-    </div>
-    <p id="donTotal" role="status" aria-live="polite" data-tpl="<?= h(t_or('donation.total', 'Общо: {total} €', 'Total: {total} €', $lang)) ?>"
-       style="margin:.75rem 0 0;font-weight:700;font-size:1rem;min-height:1.5em;"></p>
-  </fieldset>
+  </div>
   <script>
+  // The tiles above the form: an unticked one's amount box is hidden and left out
+  // of the form; the total and the summary here follow what is typed.
   (function () {
-      var form  = document.getElementById('donationForm');
-      var picks = form.querySelectorAll('[data-don-pick]');
-      var out   = document.getElementById('donTotal');
-      var fmt   = new Intl.NumberFormat(<?= json_encode($lang === 'en' ? 'en-GB' : 'bg-BG') ?>, { maximumFractionDigits: 2 });
+      var root   = document.getElementById('donChoices');
+      var picks  = root.querySelectorAll('[data-don-pick]');
+      var totals = document.querySelectorAll('[data-don-total]');
+      var list   = document.querySelector('[data-don-summary]');
+      var empty  = document.querySelector('[data-don-empty]');
+      var tpl    = <?= json_encode(t_or('donation.total', 'Общо: {total} €', 'Total: {total} €', $lang), JSON_UNESCAPED_UNICODE | JSON_HEX_TAG) ?>;
+      var noSum  = <?= json_encode(t_or('donation.summary.no_amount', 'въведи сума', 'enter an amount', $lang), JSON_UNESCAPED_UNICODE | JSON_HEX_TAG) ?>;
+      var fmt    = new Intl.NumberFormat(<?= json_encode($lang === 'en' ? 'en-GB' : 'bg-BG') ?>, { maximumFractionDigits: 2 });
       function sync(e) {
-          var total = 0;
+          var total = 0, lines = [];
           picks.forEach(function (cb) {
-              var box = document.getElementById(cb.getAttribute('aria-controls'));
-              var sum = box.querySelector('[data-don-sum]');
-              // An unticked choice is hidden and left out of the form (its amount is not sent or checked).
+              var box  = document.getElementById(cb.getAttribute('aria-controls'));
+              var sum  = box.querySelector('[data-don-sum]');
+              var tile = cb.closest('[data-don-tile]');
               box.style.display = cb.checked ? '' : 'none';
               box.querySelectorAll('input').forEach(function (i) { i.disabled = !cb.checked; });
               sum.required = cb.checked;
               var v = parseFloat(sum.value);
               if (cb.checked && v > 0) total += v;
+              if (cb.checked) lines.push(sum.getAttribute('data-don-label') + ' — ' + (v > 0 ? fmt.format(v) + ' €' : noSum));
+              // Ticked: a teal border and the „✓ Избрано“ badge (the checkbox itself says it to a screen reader).
+              tile.style.borderColor = cb.checked ? 'var(--teal,#0387A5)' : '#cfd8d5';
+              tile.style.boxShadow   = cb.checked ? '0 0 0 3px rgba(3,135,165,.2)' : 'none';
+              tile.querySelector('[data-don-badge]').style.display = cb.checked ? '' : 'none';
               if (e && e.target === cb && cb.checked) sum.focus();
           });
-          out.textContent = total > 0 ? out.getAttribute('data-tpl').replace('{total}', fmt.format(total)) : '';
+          var t = total > 0 ? tpl.replace('{total}', fmt.format(total)) : '';
+          totals.forEach(function (o) { o.textContent = t; });
+          list.innerHTML = '';
+          lines.forEach(function (l) { var li = document.createElement('li'); li.textContent = l; list.appendChild(li); });
+          empty.style.display = lines.length ? 'none' : '';
       }
-      form.addEventListener('change', sync);
-      form.addEventListener('input', sync);
+      root.addEventListener('change', sync);
+      root.addEventListener('input', sync);
       sync();
   })();
   </script>
@@ -333,3 +311,5 @@ $_donation_pay_default = isset($_donation_pay_methods[$_don_old['payment_method'
   }
   </script>
 </form>
+</div>
+</section>

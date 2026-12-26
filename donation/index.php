@@ -56,10 +56,6 @@ require $_SERVER['DOCUMENT_ROOT'] . '/templates/header.php';
   </div>
 </section>
 
-<section id="donation" class="section section--teal" aria-label="<?= h(t_or('donation.form_label', 'Форма за дарение', 'Donation form', $lang)) ?>">
-  <div class="container">
-    <?php require $_SERVER['DOCUMENT_ROOT'] . '/templates/donation-form.php'; ?>
-  </div>
-</section>
+<?php require $_SERVER['DOCUMENT_ROOT'] . '/templates/donation-form.php'; ?>
 
 <?php require $_SERVER['DOCUMENT_ROOT'] . '/templates/footer.php'; ?>

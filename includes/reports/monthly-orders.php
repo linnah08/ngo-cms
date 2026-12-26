@@ -223,6 +223,12 @@ function monthly_report_rows(int $year, int $month): array
         // No sumup_sales table yet (migration not run): nothing to add.
     }
 
+    // Lines of the site's own (site-extensions 'report_rows').
+    if (!function_exists('site_report_rows')) {
+        require_once dirname(__DIR__) . '/site_extensions.php';
+    }
+    $rows = array_merge($rows, site_report_rows($year, $month));
+
     usort($rows, static fn(array $x, array $y) => strcmp($x['date'], $y['date']));
     return $rows;
 }

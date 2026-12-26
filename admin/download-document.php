@@ -29,10 +29,13 @@ if (!file_exists($filepath)) {
 }
 
 $label    = document_type_label((string) $doc['type']);   // includes a site's own document kinds
-$filename = $label . '_' . $doc['formatted_number'] . '.pdf';
+$number   = preg_replace('/[^A-Za-z0-9_-]/', '', (string) $doc['formatted_number']);
+$filename = str_replace(['/', '\\'], '-', $label) . '_' . $number . '.pdf';
 
 header('Content-Type: application/pdf');
-header('Content-Disposition: inline; filename="' . $filename . '"');
+// Browsers read a bare filename="..." as Latin-1, so a Cyrillic name goes in
+// filename*= (RFC 5987) and filename= gets a plain one for old programs.
+header('Content-Disposition: inline; filename="dokument_' . $number . '.pdf"; filename*=UTF-8\'\'' . rawurlencode($filename));
 // nosemgrep: tainted-filename — file_path from the documents row by (int) id, written by the server
 header('Content-Length: ' . filesize($filepath));
 header('Cache-Control: private, max-age=0');

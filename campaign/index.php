@@ -70,11 +70,9 @@ $rewards = array_map(function ($r) use ($is_en) {
 }, $rewards_raw);
 
 // Stats
-$stats = $pdo->query("
-    SELECT COUNT(*) AS funders, COALESCE(SUM(amount_eur),0) AS raised
-    FROM campaign_pledges WHERE payment_status='paid'
-")->fetch();
-$raised_eur = (float)$stats['raised'];
+require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/campaign_retention.php';
+$stats = campaign_pledge_totals($pdo);
+$raised_eur = $stats['raised'];   // after the share the organisation keeps, if it keeps one
 $funders    = (int)$stats['funders'];
 $pct        = $target_eur > 0 ? min(100, $raised_eur / $target_eur * 100) : 0;
 
@@ -197,6 +195,7 @@ require $_SERVER['DOCUMENT_ROOT'] . '/templates/header.php';
         <span class="stat__label"><?= te('campaign.of_goal', 'от целта', 'of goal', $lang) ?></span>
       </div>
     </div>
+    <?= campaign_retention_note_html($lang) ?>
   </div>
 </section>
 

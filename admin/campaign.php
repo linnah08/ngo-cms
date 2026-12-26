@@ -210,13 +210,11 @@ $risks_en    = setting_get('campaign_risks_en', '');
 $rewards     = $pdo->query("SELECT * FROM campaign_rewards ORDER BY position")->fetchAll();
 
 
+require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/campaign_retention.php';
 try {
-    $stats = $pdo->query("
-        SELECT COUNT(*) AS funders, COALESCE(SUM(amount_eur),0) AS raised
-        FROM campaign_pledges WHERE payment_status='paid'
-    ")->fetch();
+    $stats = campaign_pledge_totals($pdo);
 } catch (Throwable) {
-    $stats = ['funders' => 0, 'raised' => 0];
+    $stats = ['funders' => 0, 'gross' => 0.0, 'raised' => 0.0];
 }
 
 // ── Shared label styles ───────────────────────────────────────────────────────
@@ -253,6 +251,7 @@ require $_SERVER['DOCUMENT_ROOT'] . '/admin/includes/admin-header.php';
     <div style="font-size:.75rem;text-transform:uppercase;color:#9b9590;letter-spacing:.05em;margin-bottom:.3rem;">Набрано</div>
     <div style="font-size:1.5rem;font-weight:700;color:#1b998b;"><?= number_format($stats['raised'], 2, '.', ' ') ?> EUR</div>
     <div style="font-size:.8rem;color:#6b6560;"><?= $pct ?>% от <?= number_format($target_eur, 2, '.', ' ') ?> EUR</div>
+    <?php if ($stats['gross'] > $stats['raised']): ?><div style="font-size:.8rem;color:#6b6560;">след <?= campaign_retention_pct() ?>% за организацията · дарени <?= number_format($stats['gross'], 2, '.', ' ') ?> EUR</div><?php endif; ?>
   </div>
   <div style="background:#fff;border:1px solid #e8ddd5;border-radius:8px;padding:1.1rem 1.25rem;">
     <div style="font-size:.75rem;text-transform:uppercase;color:#9b9590;letter-spacing:.05em;margin-bottom:.3rem;">Поддръжници</div>
