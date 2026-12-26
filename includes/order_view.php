@@ -32,15 +32,28 @@ function order_has_donation(string $type, array $items): bool {
 }
 
 /**
+ * The donation lines this organisation's certificate covers. A recipient that
+ * issues its own certificates (site-extensions 'certificates_url') is left out
+ * when one payment also gave to others: that part is its own to certify. A
+ * payment only for it keeps its lines, as before.
+ */
+function order_cert_donation_lines(array $items): array {
+    require_once __DIR__ . '/site_extensions.php';
+    $lines = array_values(array_filter($items, static fn ($i) => is_array($i) && ($i['type'] ?? '') === 'donation'));
+    $here  = donation_recipients_certified_here();
+    $ours  = array_values(array_filter($lines, static fn ($i) => isset($here[donation_line_recipient($i)])));
+    return $ours ?: $lines;
+}
+
+/**
  * Sum of donation line items within an order, falling back to the order total
  * for dedicated donation orders (which have no items marked type=donation).
+ * Only the lines the certificate covers (order_cert_donation_lines()).
  * Same rule DonationCertGenerator uses for the amount on the certificate.
  */
 function order_donation_amount(array $items, float $order_total): float {
     $sum = 0.0;
-    foreach ($items as $i) {
-        if (($i['type'] ?? '') === 'donation') $sum += order_line_amount($i);
-    }
+    foreach (order_cert_donation_lines($items) as $i) $sum += order_line_amount($i);
     return $sum > 0 ? $sum : $order_total;
 }
 

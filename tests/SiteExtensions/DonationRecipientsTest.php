@@ -75,6 +75,24 @@ final class DonationRecipientsTest extends TestCase
         $this->assertSame(['aa' => true, 'bb' => false], array_map(fn($r) => $r['default'], donation_recipients()));
     }
 
+    public function test_a_mixed_payment_is_certified_only_for_what_we_certify(): void
+    {
+        require_once dirname(__DIR__, 2) . '/includes/order_view.php';
+        $f = tempnam(sys_get_temp_dir(), 'ngo_ext_') . '.php';
+        file_put_contents($f, "<?php return ['recipients' => ['org' => ['label_bg' => 'Ние', 'purpose_bg' => 'За нас', 'default' => true], 'centre' => ['label_bg' => 'Център', 'purpose_bg' => 'За центъра', 'certificates_url' => '/centre/cert.php']]];");
+        $GLOBALS['_om_site_extensions_file'] = $f;
+        try {
+            $ours   = ['type' => 'donation', 'amount_eur' => 20, 'recipient' => 'org'];
+            $theirs = ['type' => 'donation', 'amount_eur' => 30, 'recipient' => 'centre'];
+            $this->assertSame(20.0, order_donation_amount([$theirs, $ours], 50.0));
+            $this->assertSame([$ours], order_cert_donation_lines([$theirs, $ours, ['type' => 'physical', 'subtotal_eur' => 5]]));
+            $this->assertSame(30.0, order_donation_amount([$theirs], 30.0), 'only for the centre: whole, as before');
+        } finally {
+            unlink($f);
+            unset($GLOBALS['_om_site_extensions_file']);
+        }
+    }
+
     public function test_every_form_that_takes_a_donation_stores_the_recipient(): void
     {
         $root = dirname(__DIR__, 2);
