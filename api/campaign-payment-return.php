@@ -151,7 +151,7 @@ function process_campaign_dsk_result(PDO $pdo, array $pledge, string $dskOrderId
                 pledge_ensure_order_row($pdo, $pledge),
                 $pledge['email'],
                 render_email_subject('campaign-confirmation', $_pledge_lang, ['name' => $pledge['name'], 'pledge_number' => $pledge['pledge_number']]),
-                render_email('campaign-confirmation', ['pledge' => $pledge, 'lang' => $_pledge_lang]),
+                render_email('campaign-confirmation', ['pledge' => $pledge, 'lang' => $_pledge_lang, 'cert_follows' => !empty($pledge['cert_path']) && donation_cert_will_follow([])]),
                 ['template_key' => 'campaign-confirmation']
             );
 

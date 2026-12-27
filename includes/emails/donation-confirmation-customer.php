@@ -1,5 +1,5 @@
 <?php
-// Variables: $donor_name, $amount_eur, $donation_message, $reference, $lang (optional)
+// Variables: $donor_name, $amount_eur, $donation_message, $reference, $lang (optional), $cert_follows (optional)
 if (!function_exists('email_tpl_get')) {
     require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/email-templates.php';
 }
@@ -15,6 +15,10 @@ echo $_tpl['intro'];
 <?php endif; ?>
 
 <?php echo $_tpl['outro']; ?>
+
+<?php if (!empty($cert_follows)): ?>
+<p><?= htmlspecialchars(t_or('email.donation.cert_follows', 'Сертификатът за дарение ще пристигне в отделен имейл, след като бъде подписан.', 'Your donation certificate will arrive in a separate email once it is signed.', $_lang), ENT_QUOTES, 'UTF-8') ?></p>
+<?php endif; ?>
 
 <p style="color:#6b6560;font-size:14px;">
   <?= $_lang === 'en' ? 'Questions?' : 'При въпроси:' ?>

@@ -434,35 +434,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 if (!file_exists($cert_file)) {
                     $errors[] = 'Файлът на сертификата липсва. Генерирайте го отново.';
                 } else {
-                    // Load pledge so we have lang + all fields the template needs
+                    // A pledge keeps its own name, amount and language
                     $ps = $pdo->prepare('SELECT * FROM campaign_pledges WHERE pledge_number = ?');
                     $ps->execute([$order['order_number']]);
                     $pledge_row = $ps->fetch() ?: null;
 
-                    $pledge_for_email = $pledge_row ?: [
-                        'name'          => $order['customer_name'],
-                        'email'         => $order['customer_email'],
-                        'pledge_number' => $order['order_number'],
-                        'amount_eur'    => order_donation_amount(json_decode($order['items'] ?? '[]', true) ?? [], (float)$order['total_eur']),
-                        'created_at'    => $order['created_at'],
-                        'delivery_address' => null,
-                        'lang'          => 'bg',
-                    ];
-                    $_cert_lang = $pledge_for_email['lang'] ?? 'bg';
-
-                    // Campaign wording only for real campaign pledges; general donations get the plain thanks.
-                    $_is_pledge = $pledge_row !== null;
-                    $_tpl_key   = donation_cert_email_key($_is_pledge);
-                    $_subj_vars = ['name' => $pledge_for_email['name'], 'pledge_number' => $order['order_number']];
-                    $_body_vars = $_is_pledge
-                        ? ['pledge' => $pledge_for_email, 'lang' => $_cert_lang]
-                        : [
-                            'donor_name'       => $pledge_for_email['name'],
-                            'amount_eur'       => $pledge_for_email['amount_eur'],
-                            'donation_message' => $order['donation_message'] ?? '',
-                            'reference'        => $order['order_number'],
-                            'lang'             => $_cert_lang,
-                        ];
+                    $cert_mail = donation_cert_email($order, $pledge_row);
 
                     $attachments = [[
                         'path' => $cert_file,
@@ -471,9 +448,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $ok = send_order_mail(
                         (int)$id,
                         $order['customer_email'],
-                        render_email_subject($_tpl_key, $_cert_lang, $_subj_vars),
-                        render_email($_tpl_key, $_body_vars),
-                        ['template_key' => $_tpl_key, 'attachments' => $attachments]
+                        $cert_mail['subject'],
+                        $cert_mail['html'],
+                        ['template_key' => $cert_mail['key'], 'attachments' => $attachments]
                     );
                     if ($ok) {
                         $pdo->prepare('UPDATE documents SET emailed_at = NOW() WHERE id = ?')

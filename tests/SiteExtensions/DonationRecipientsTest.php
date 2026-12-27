@@ -87,6 +87,8 @@ final class DonationRecipientsTest extends TestCase
             $this->assertSame(20.0, order_donation_amount([$theirs, $ours], 50.0));
             $this->assertSame([$ours], order_cert_donation_lines([$theirs, $ours, ['type' => 'physical', 'subtotal_eur' => 5]]));
             $this->assertSame(30.0, order_donation_amount([$theirs], 30.0), 'only for the centre: whole, as before');
+            $this->assertFalse(donation_cert_will_follow([$theirs]), 'the centre sends its own certificate, not us');
+            $this->assertSame(signing_admin() !== null, donation_cert_will_follow([$theirs, $ours]), 'promised only if somebody signs');
         } finally {
             unlink($f);
             unset($GLOBALS['_om_site_extensions_file']);

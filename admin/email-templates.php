@@ -35,6 +35,10 @@ $templates = [
         'label' => 'Потвърждение на дарение',
         'vars'  => ['{{donor_name}}', '{{amount_eur}}'],
     ],
+    'donation-cert' => [
+        'label' => 'Подписан сертификат за дарение',
+        'vars'  => ['{{donor_name}}', '{{amount_eur}}'],
+    ],
     'order-cancelled-customer' => [
         'label' => 'Отменена поръчка (с възстановяване)',
         'vars'  => ['{{customer_name}}', '{{order_number}}', '{{amount_eur}}'],
@@ -86,7 +90,9 @@ foreach (admin_message_presets() as $_pk => $_pm) {
 $_tpl_modules = [
     'campaign-confirmation' => ['campaign'],
     'campaign-ticket'       => ['campaign', 'events'],
-    'donation-'             => ['donations'],
+    'donation-confirmation-'   => ['donations'],
+    'donation-payment-failed-' => ['donations'],
+    'donation-cert'            => MODULES_ISSUING_CERTIFICATES,
     'order-'                => ['shop'],
     'credit-note-'          => ['shop'],
 ];

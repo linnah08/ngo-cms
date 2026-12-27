@@ -213,26 +213,40 @@ final class EmailTest extends TestCase
 
     /**
      * The signed-certificate email for a general (non-campaign) donation renders
-     * donation-confirmation-customer with the vars sign-document.php / order-view.php
-     * pass — in both languages, with no campaign wording and no hard-coded org name.
+     * donation-cert (see donation_cert_email()) in both languages, with no campaign
+     * wording and no hard-coded org name.
      */
     public function testDonationCertEmailForGeneralDonationRendersInBothLanguages(): void
     {
         foreach (['bg', 'en'] as $lang) {
-            $html = render_email('donation-confirmation-customer', [
+            $html = render_email('donation-cert', [
                 'donor_name'       => 'Donor Test',
                 'amount_eur'       => 42.0,
-                'donation_message' => '',
-                'reference'        => 'ORD-0001',
                 'lang'             => $lang,
             ]);
             $this->assertStringContainsString('Donor Test', $html, $lang);
             $this->assertStringContainsString('42.00', $html, $lang);
             $this->assertStringNotContainsString('Different Minds', $html, $lang);
             $this->assertStringNotContainsString('CP-', $html, $lang);
-            $this->assertNotSame('', render_email_subject('donation-confirmation-customer', $lang, [
-                'name' => 'Donor Test', 'pledge_number' => 'ORD-0001',
+            $this->assertNotSame('', render_email_subject('donation-cert', $lang, [
+                'donor_name' => 'Donor Test', 'amount_eur' => '42.00',
             ]), $lang);
+        }
+    }
+
+    /** The thank-you says the certificate comes later — only when it really will. */
+    public function testThankYouMentionsTheCertificateOnlyWhenOneFollows(): void
+    {
+        $line   = ['bg' => 'Сертификатът за дарение ще пристигне в отделен имейл', 'en' => 'will arrive in a separate email'];
+        $pledge = ['name' => 'Donor Test', 'pledge_number' => 'CP-1', 'amount_eur' => 10.0, 'created_at' => '2026-01-01', 'delivery_address' => null];
+        foreach ($line as $lang => $text) {
+            foreach ([
+                'donation-confirmation-customer' => ['donor_name' => 'Donor Test', 'amount_eur' => 10.0, 'donation_message' => '', 'reference' => '', 'lang' => $lang],
+                'campaign-confirmation'          => ['pledge' => $pledge, 'lang' => $lang],
+            ] as $tpl => $vars) {
+                $this->assertStringContainsString($text, render_email($tpl, $vars + ['cert_follows' => true]), "$tpl $lang");
+                $this->assertStringNotContainsString($text, render_email($tpl, $vars), "$tpl $lang");
+            }
         }
     }
 

@@ -8,6 +8,7 @@
  */
 require_once __DIR__ . '/unpaid_orders.php';
 require_once __DIR__ . '/payment_errors.php';
+require_once dirname(__DIR__) . '/order_view.php';   // donation_cert_will_follow()
 require_once dirname(__DIR__) . '/ga4.php';
 require_once dirname(__DIR__) . '/documents/auto_receipt.php';
 
@@ -48,6 +49,7 @@ function notify_order_paid(array $order, ?array $receipt = null): bool
                 'donation_message' => $order['donation_message'] ?? '',
                 'reference'        => $reference,
                 'lang'             => $lang,
+                'cert_follows'     => donation_cert_will_follow($items),
             ]),
             ['template_key' => 'donation-confirmation-customer']
         );

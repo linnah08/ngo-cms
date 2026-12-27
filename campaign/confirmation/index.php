@@ -38,7 +38,7 @@ require $_SERVER['DOCUMENT_ROOT'] . '/templates/header.php';
       <?php if (($pledge['pledge_type'] ?? 'donation') === 'ticket'): ?>
       Изпратихме ти потвърждение и билет на <strong><?= h($pledge['email']) ?></strong>.
       <?php else: ?>
-      Изпратихме ти потвърждение и сертификат за дарение на <strong><?= h($pledge['email']) ?></strong>.
+      Изпратихме ти потвърждение на <strong><?= h($pledge['email']) ?></strong>. Ще получиш и сертификат за дарение в отделен имейл.
       <?php endif; ?>
     </p>
 

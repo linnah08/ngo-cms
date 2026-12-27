@@ -58,13 +58,52 @@ function order_donation_amount(array $items, float $order_total): float {
 }
 
 /**
- * Which "thank you" email template to use when (re)sending a signed donation
- * certificate. The campaign-confirmation template thanks the donor for supporting
- * a campaign, so it must only go to donors who actually pledged to one (i.e. have
- * a campaign_pledges row). Every other donation gets the general donation thanks.
+ * The email that brings a donor their signed certificate — for a general
+ * donation and a campaign pledge alike. It is its own template ("donation-cert"):
+ * the thank-you already went out when the payment came in, so sending that text
+ * again made donors think they got the same email twice.
+ *
+ * @param array      $order  orders row
+ * @param array|null $pledge its campaign_pledges row, if the donation was a pledge
+ * @return array{key:string,subject:string,html:string}
  */
-function donation_cert_email_key(bool $is_campaign_pledge): string {
-    return $is_campaign_pledge ? 'campaign-confirmation' : 'donation-confirmation-customer';
+function donation_cert_email(array $order, ?array $pledge): array {
+    require_once __DIR__ . '/mailer.php';
+    require_once __DIR__ . '/email-templates.php';
+    $items = json_decode((string) ($order['items'] ?? ''), true);
+    $vars  = [
+        'donor_name' => (string) ($pledge['name'] ?? $order['customer_name'] ?? ''),
+        'amount_eur' => $pledge
+            ? (float) $pledge['amount_eur']
+            : order_donation_amount(is_array($items) ? $items : [], (float) ($order['total_eur'] ?? 0)),
+        'lang'       => (($pledge ?? $order)['lang'] ?? 'bg') === 'en' ? 'en' : 'bg',
+    ];
+    return [
+        'key'     => 'donation-cert',
+        'subject' => render_email_subject('donation-cert', $vars['lang'], [
+            'donor_name' => $vars['donor_name'],
+            'amount_eur' => number_format($vars['amount_eur'], 2),
+        ]),
+        'html'    => render_email('donation-cert', $vars),
+    ];
+}
+
+/**
+ * May the thank-you for this payment promise a certificate in a later email?
+ * Only when somebody here signs certificates, and at least part of the donation
+ * is certified here (not by a recipient that issues its own).
+ */
+function donation_cert_will_follow(array $items): bool {
+    require_once __DIR__ . '/signer.php';
+    require_once __DIR__ . '/site_extensions.php';
+    if (signing_admin() === null) return false;
+    $lines = array_filter($items, static fn ($i) => is_array($i) && ($i['type'] ?? '') === 'donation');
+    if (!$lines) return true;
+    $here = donation_recipients_certified_here();
+    foreach ($lines as $i) {
+        if (isset($here[donation_line_recipient($i)])) return true;
+    }
+    return false;
 }
 
 /**

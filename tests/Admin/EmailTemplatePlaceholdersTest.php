@@ -18,6 +18,7 @@ final class EmailTemplatePlaceholdersTest extends TestCase
         'order-confirmation-customer'      => ['includes/emails/order-confirmation-customer.php'],
         'order-shipped-customer'           => ['includes/emails/order-shipped-customer.php'],
         'donation-confirmation-customer'   => ['includes/emails/donation-confirmation-customer.php'],
+        'donation-cert'                    => ['includes/emails/donation-cert.php', 'includes/order_view.php'],
         'order-cancelled-customer'         => ['includes/payment/order_refund.php'],
         'order-payment-failed-customer'    => ['includes/payment/unpaid_orders.php', 'includes/order_email_composer.php'],
         'donation-payment-failed-customer' => ['includes/payment/unpaid_orders.php', 'includes/order_email_composer.php'],

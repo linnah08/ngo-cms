@@ -466,6 +466,7 @@
   "distribution.protocol.price_label": "Цена за брой",
   "distribution.protocol.item_name": "{product}",
   "email.greeting": "Здравейте",
+  "email.donation.cert_follows": "Сертификатът за дарение ще пристигне в отделен имейл, след като бъде подписан.",
   "email.cert_sign.greeting": "Здравейте,",
   "email.cert_sign.intro": "Генериран е нов сертификат за дарение и очаква вашия подпис.",
   "email.cert_sign.button": "Подпишете сертификата",

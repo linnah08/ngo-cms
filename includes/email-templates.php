@@ -80,6 +80,19 @@ function _email_tpl_defaults(): array {
             'outro_en'   => '<p>Thank you for being part of our cause.</p>',
         ],
 
+        // Worded without „вие“/„ти“, so it fits a site that speaks either way.
+        'donation-cert' => [
+            'subject_bg' => 'Сертификат за дарение',
+            'intro_bg'   => '<h2>Сертификат за дарение</h2>'
+                          . '<p>{{donor_name}}, прилагаме подписания сертификат за дарението от <strong>{{amount_eur}} €</strong>.</p>',
+            'outro_bg'   => '<p>Благодарим за подкрепата!</p>',
+            'subject_en' => 'Your donation certificate',
+            'intro_en'   => '<h2>Your donation certificate</h2>'
+                          . '<p>Hello {{donor_name}},</p>'
+                          . '<p>Attached is the signed certificate for your donation of <strong>{{amount_eur}} €</strong>.</p>',
+            'outro_en'   => '<p>Thank you for your support!</p>',
+        ],
+
         'order-cancelled-customer' => [
             'subject_bg' => 'Вашата поръчка {{order_number}} е отменена',
             'intro_bg'   => '<h2>Поръчката е отменена</h2>'

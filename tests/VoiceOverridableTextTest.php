@@ -44,7 +44,7 @@ final class VoiceOverridableTextTest extends TestCase
             'en/how-to-help/index.php' => ['Get in touch', 'Find out how you can support'],
             'newsletter/unsubscribe.php' => ['Отписани сте', 'Няма да получавате повече имейли от нас.'],
             'includes/emails/campaign-confirmation.php' => ['Твоята награда ще бъде изпратена на:'],
-            'includes/emails/donation-confirmation-customer.php' => ['Вашето послание'],
+            'includes/emails/donation-confirmation-customer.php' => ['Вашето послание', 'Сертификатът за дарение ще пристигне в отделен имейл, след като бъде подписан.'],
             'includes/emails/cert-needs-signature.php' => ['Здравейте,', 'Генериран е нов сертификат за дарение и очаква вашия подпис.',
                 'Подпишете сертификата', 'до сертификата в страницата на поръчката.'],
             'includes/newsletter.php' => ['Отпишете се от бюлетина', 'Unsubscribe from this newsletter'],

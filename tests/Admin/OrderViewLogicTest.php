@@ -16,18 +16,52 @@ final class OrderViewLogicTest extends TestCase
     public static function setUpBeforeClass(): void
     {
         require_once dirname(__DIR__, 2) . '/includes/order_view.php';
+        require_once dirname(__DIR__, 2) . '/includes/mailer.php';
+        require_once dirname(__DIR__, 2) . '/includes/email-templates.php';
     }
 
-    // ── donation_cert_email_key ──────────────────────────────────────────────
+    // ── donation_cert_email ─────────────────────────────────────────────────
 
-    public function testCertEmailKeyUsesCampaignTemplateForActualPledges(): void
+    /** The certificate email must not repeat the thank-you the donor got when they paid. */
+    public function testCertEmailIsNotTheThankYouSentAtPayment(): void
     {
-        $this->assertSame('campaign-confirmation', donation_cert_email_key(true));
+        $order  = ['order_number' => 'OM-1', 'customer_name' => 'Мария', 'total_eur' => '50.00', 'items' => '[]', 'lang' => 'bg'];
+        $pledge = ['name' => 'Мария', 'pledge_number' => 'CP-1', 'amount_eur' => '50.00', 'lang' => 'bg'];
+        foreach ([null, $pledge] as $p) {
+            $mail = donation_cert_email($order, $p);
+            $this->assertSame('donation-cert', $mail['key']);
+            $this->assertNotSame(email_tpl_subject('donation-confirmation-customer', 'bg'), $mail['subject']);
+            $this->assertNotSame(email_tpl_subject('campaign-confirmation', 'bg', ['pledge_number' => 'CP-1']), $mail['subject']);
+            $this->assertStringContainsString('Мария', $mail['html']);
+            $this->assertStringContainsString('50.00', $mail['html']);
+            $this->assertStringNotContainsString('{{', $mail['subject'] . $mail['html']);
+        }
     }
 
-    public function testCertEmailKeyUsesDonationTemplateForGeneralDonations(): void
+    public function testCertEmailIsInTheDonorsLanguage(): void
     {
-        $this->assertSame('donation-confirmation-customer', donation_cert_email_key(false));
+        $order = ['order_number' => 'OM-1', 'customer_name' => 'Mary', 'total_eur' => '50.00', 'items' => '[]', 'lang' => 'en'];
+        $this->assertStringContainsString('certificate', donation_cert_email($order, null)['subject']);
+        $pledge = ['name' => 'Mary', 'pledge_number' => 'CP-1', 'amount_eur' => '50.00', 'lang' => 'en'];
+        $this->assertStringContainsString('certificate', donation_cert_email(['lang' => 'bg'] + $order, $pledge)['subject']);
+    }
+
+    /** A shop order with a donation add-on: only the donated part is on the certificate. */
+    public function testCertEmailShowsOnlyTheDonatedAmount(): void
+    {
+        $items = json_encode([['type' => 'physical', 'subtotal_eur' => 30], ['type' => 'donation', 'amount_eur' => 7, 'subtotal_eur' => 7]]);
+        $order = ['order_number' => 'OM-1', 'customer_name' => 'Мария', 'total_eur' => '37.00', 'items' => $items, 'lang' => 'bg'];
+        $html  = donation_cert_email($order, null)['html'];
+        $this->assertStringContainsString('7.00', $html);
+        $this->assertStringNotContainsString('37.00', $html);
+    }
+
+    public function testBothSendersUseTheCertificateEmail(): void
+    {
+        foreach (['admin/sign-document.php', 'admin/order-view.php'] as $f) {
+            $src = (string) file_get_contents(dirname(__DIR__, 2) . '/' . $f);
+            $this->assertStringContainsString('donation_cert_email($order, $pledge_row)', $src, $f);
+        }
     }
 
     // ── order_ticket_paths ───────────────────────────────────────────────────
