@@ -98,6 +98,32 @@ final class DonationTilesTest extends TestCase
         $this->assertStringContainsString('href="/en/campaigns/' . $a['slug'] . '/"', $html);
     }
 
+    /** Under every amount: a „Дари сега“ button that leads down to the donor's details. */
+    #[RunInSeparateProcess]
+    public function testEveryTileHasAButtonDownToTheForm(): void
+    {
+        $this->campaign('Покрив');
+        $html = with_setting('donations_allow_general', '1', fn () => $this->render());
+
+        preg_match_all('/<button\b[^>]*data-don-next[^>]*>.*?<\/button>/s', $html, $m);
+        $this->assertCount(substr_count($html, '<div data-don-tile'), $m[0], 'one per tile, general support too');
+        foreach ($m[0] as $button) {
+            $this->assertStringContainsString('type="button"', $button, 'it leads to the form, it does not send it');
+            $this->assertStringContainsString('Дари сега', $button);
+        }
+        $this->assertStringContainsString('id="donSummary" tabindex="-1"', $html, 'where the button leads');
+        $this->assertStringContainsString('Напиши сума поне 1 € за „Покрив“.', $html, 'what it says without an amount');
+    }
+
+    #[RunInSeparateProcess]
+    public function testTheTileButtonInEnglish(): void
+    {
+        $this->campaign('Покрив');
+        $html = $this->render('en');
+        $this->assertMatchesRegularExpression('/<button\b[^>]*data-don-next[^>]*>(?:\s*<span[^>]*>)*\s*Donate now/', $html);
+        $this->assertStringContainsString('Please enter at least 1 € for “Покрив EN”.', $html);
+    }
+
     #[RunInSeparateProcess]
     public function testWithoutAnOpenCampaignTheFormIsOneGeneralDonation(): void
     {

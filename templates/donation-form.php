@@ -69,6 +69,7 @@ if ($_don_campaigns) {
             'amount' => is_scalar($_don_amounts[$_c['slug']] ?? null) ? (string) $_don_amounts[$_c['slug']] : '',
             'title_html' => h(campaign_title($_c, $lang)), 'title_text' => campaign_title($_c, $lang),
             'excerpt_html' => h($_ex), 'more_url' => campaign_path($_c, $lang),
+            'err_min' => t_or('donation.err.campaign_amount', 'Напиши сума поне 1 € за „{title}“.', 'Please enter at least 1 € for “{title}”.', $lang, ['title' => campaign_title($_c, $lang)]),
             'image' => (string) $_c['image'], 'progress_html' => campaign_progress_html($_c, campaign_raised((int) $_c['id']), $lang, true),
         ];
     }
@@ -82,6 +83,7 @@ if ($_don_campaigns) {
             'title_html' => te('donation.general.title', 'Обща подкрепа за организацията', 'General support for the organisation', $lang),
             'title_text' => t_or('donation.general.title', 'Обща подкрепа за организацията', 'General support for the organisation', $lang),
             'excerpt_html' => te('donation.general.hint', 'За цялата дейност на {site}, не за определена кампания.', 'For all the work of {site}, not one particular campaign.', $lang, ['site' => $_site]),
+            'err_min' => t_or('donation.err.general_amount', 'Напиши сума поне 1 € за общата подкрепа.', 'Please enter at least 1 € for the general support.', $lang),
             'more_url' => '', 'image' => '', 'progress_html' => '',
         ];
     }
@@ -137,8 +139,8 @@ $_donation_pay_default = isset($_donation_pay_methods[$_don_old['payment_method'
     </div>
   </div>
   <?php else: /* The choices are the tiles above: here, what was picked and the total. */ ?>
-  <div style="margin:0 0 1.5rem;padding:.9rem 1rem;border-radius:var(--radius);background:#eef6f5;">
-    <h2 style="margin:0;font-size:1.05rem;color:var(--text,#1a1916);"><?= te('donation.summary.title', 'Твоето дарение', 'Your donation', $lang) ?></h2>
+  <div id="donSummary" tabindex="-1" role="group" aria-labelledby="donSummaryTitle" style="margin:0 0 1.5rem;padding:.9rem 1rem;border-radius:var(--radius);background:#eef6f5;">
+    <h2 id="donSummaryTitle" style="margin:0;font-size:1.05rem;color:var(--text,#1a1916);"><?= te('donation.summary.title', 'Твоето дарение', 'Your donation', $lang) ?></h2>
     <ul data-don-summary style="margin:.4rem 0 0;padding-left:1.2rem;font-size:.95rem;"></ul>
     <p data-don-total style="margin:.4rem 0 0;font-weight:700;"></p>
     <p data-don-empty style="margin:.4rem 0 0;font-size:.95rem;">
@@ -182,6 +184,38 @@ $_donation_pay_default = isset($_donation_pay_methods[$_don_old['payment_method'
           lines.forEach(function (l) { var li = document.createElement('li'); li.textContent = l; list.appendChild(li); });
           empty.style.display = lines.length ? 'none' : '';
       }
+      // „Дари сега“ under an amount: down to the summary and the donor's details.
+      // Without a usable amount it says why, by the amount, until that is fixed.
+      var msgMax   = <?= json_encode(t_or('donation.err.amount_max', 'Максималната сума за онлайн дарение е 50 000 €.', 'The largest online donation is 50,000 €.', $lang), JSON_UNESCAPED_UNICODE | JSON_HEX_TAG) ?>;
+      var msgWhole = <?= json_encode(t_or('donation.err.amount_whole', 'Напиши сумата в цели евро, без центове.', 'Please enter the amount in whole euros, without cents.', $lang), JSON_UNESCAPED_UNICODE | JSON_HEX_TAG) ?>;
+      function amountError(sum, err) {
+          var v = sum.validity;
+          return v.valid ? '' : v.rangeOverflow ? msgMax : v.stepMismatch && !v.rangeUnderflow ? msgWhole : err.getAttribute('data-msg-min');
+      }
+      function showError(sum, err, text) {
+          err.textContent = text ? '⚠ ' + text : '';
+          err.style.display = text ? '' : 'none';
+          if (text) { sum.setAttribute('aria-invalid', 'true'); sum.setAttribute('aria-describedby', err.id); }
+          else { sum.removeAttribute('aria-invalid'); sum.removeAttribute('aria-describedby'); }
+      }
+      root.querySelectorAll('[data-don-next]').forEach(function (btn) {
+          var box = btn.closest('[data-don-box]');
+          var sum = box.querySelector('[data-don-sum]');
+          var err = box.querySelector('[data-don-error]');
+          btn.addEventListener('click', function () {
+              var text = amountError(sum, err);
+              showError(sum, err, text);
+              if (text) { sum.focus(); return; }
+              var to = document.getElementById('donSummary');
+              var header = document.querySelector('.site-header');   // sticky: it would cover the top of the summary
+              to.style.scrollMarginTop = ((header ? header.offsetHeight : 0) + 16) + 'px';
+              to.focus({ preventScroll: true });
+              to.scrollIntoView({ block: 'start' });
+          });
+          sum.addEventListener('input', function () {
+              if (err.textContent && !amountError(sum, err)) showError(sum, err, '');
+          });
+      });
       root.addEventListener('change', sync);
       root.addEventListener('input', sync);
       sync();

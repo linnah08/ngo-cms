@@ -7,7 +7,8 @@
  * Included by templates/donation-form.php when a campaign is open. Every input
  * carries form="donationForm", so the tiles post with the form below them
  * (donation_lines_from_post()). The script in donation-form.php shows a tile's
- * amount box when it is ticked and keeps the total and the summary current.
+ * amount box when it is ticked, keeps the total and the summary current, and
+ * takes the donor from the „Дари сега“ button under an amount down to the form.
  *
  * Vars: $lang, $_don_choices, $_don_old, $_don_sr_only.
  * Layout-critical styles are inline — main.css may be stale-cached.
@@ -68,11 +69,16 @@ $_dt_label = 'text-transform:none;letter-spacing:normal;color:var(--text,#1a1916
                      style="width:100%;box-sizing:border-box;padding-right:2.5rem;min-height:44px;">
               <span aria-hidden="true" style="position:absolute;right:.85rem;top:50%;transform:translateY(-50%);font-weight:600;color:var(--text-muted);pointer-events:none;">€</span>
             </div>
+            <p id="<?= h($_ch_id . '-err') ?>" data-don-error role="alert" data-msg-min="<?= h($_ch['err_min']) ?>" style="display:none;margin:.4rem 0 0;color:#a93226;font-size:.9rem;font-weight:600;"></p>
             <?php if ($_ch['general']): ?>
             <div style="margin-top:.75rem;">
               <?php $_dr_selected = $_don_old['donation_recipient'] ?? null; $_dr_form = 'donationForm'; require $_SERVER['DOCUMENT_ROOT'] . '/templates/donation-recipients.php'; ?>
             </div>
             <?php endif; ?>
+            <?php /* Leads down to the donor's details (the script in donation-form.php); the form is sent from there. */ ?>
+            <button type="button" class="btn btn--primary" data-don-next style="display:flex;width:100%;justify-content:center;min-height:44px;margin-top:.85rem;">
+              <span><?= te('donation.tile.next', 'Дари сега', 'Donate now', $lang) ?><span style="<?= $_don_sr_only ?>">: <?= h($_ch['title_text']) ?></span></span>
+            </button>
           </div>
 
           <?php if ($_ch['more_url'] !== ''): ?>
