@@ -19,6 +19,7 @@ $root          = dirname(__DIR__);
 if (empty($_SERVER['DOCUMENT_ROOT'])) {
     $_SERVER['DOCUMENT_ROOT'] = $root;
 }
+require_once $root . '/includes/site_clock.php';
 require_once $root . '/includes/articles.php';
 require_once $root . '/includes/scheduled_jobs.php';
 scheduled_job_track('publish_articles');

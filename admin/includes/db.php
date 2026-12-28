@@ -1,4 +1,5 @@
 <?php
+require_once dirname(__DIR__, 2) . '/includes/site_clock.php';
 if (!defined('DB_HOST')) {
     $_db_root = $_SERVER['DOCUMENT_ROOT'] ?: dirname(__DIR__, 2);
     require_once $_db_root . '/db.config.php';
@@ -37,6 +38,9 @@ function get_pdo(): PDO
         PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
         PDO::ATTR_EMULATE_PREPARES   => false,
     ]);
+    // NOW() and CURRENT_TIMESTAMP follow the site's clock (includes/site_clock.php). An
+    // offset, not 'Europe/Sofia': many servers have no time zone names loaded.
+    $pdo->exec("SET time_zone = '" . date('P') . "'");
     // Products whose stock another site keeps: refresh their count once per request.
     if (defined('SHARED_STOCK')) {
         require_once dirname(__DIR__, 2) . '/includes/shared_stock.php';

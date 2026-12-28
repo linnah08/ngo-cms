@@ -1,4 +1,7 @@
 <?php
+// Bulgarian time everywhere — first, so the log below shows it too.
+require_once __DIR__ . '/includes/site_clock.php';
+
 // ── Error logging ─────────────────────────────────────────────────────────────
 // Log lives inside the project under logs/ (blocked from public by .htaccess).
 // Tail it on the server with: tail -f /path/to/site/logs/errors.log

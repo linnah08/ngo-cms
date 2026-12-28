@@ -204,9 +204,7 @@ function admin_generate_reset_token(string $email, int $hours = 1): string|false
 
         $token = bin2hex(random_bytes(32));
         // Set expiry via MySQL's clock so it matches the `reset_expires > NOW()`
-        // check in admin_reset_password(). Using PHP's date() here breaks when
-        // PHP (UTC) and MySQL (server-local) run in different timezones — the
-        // offset instantly exceeds the 1h window and every link reads "expired".
+        // check in admin_reset_password().
         $pdo->prepare('UPDATE admin_users SET reset_token = ?, reset_expires = DATE_ADD(NOW(), INTERVAL ? HOUR) WHERE email = ?')
             ->execute([$token, max(1, $hours), trim($email)]);
         return $token;
