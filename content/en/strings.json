@@ -203,6 +203,8 @@
   "cart.err.no_more_stock": "Sorry, no more units available for this item.",
   "cart.err.capped": "Only {n} available — quantity adjusted.",
   "cart.added": "Added to cart!",
+  "cart.qty_for": "Quantity: {name}",
+  "cart.remove_item": "Remove: {name}",
   "cart.err.quantities_adjusted": "Some quantities were adjusted to match available stock.",
   "nav.cart_one": "Cart, 1 item",
   "nav.cart_count": "Cart, {n} items",

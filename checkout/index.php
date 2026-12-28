@@ -622,7 +622,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 $d = $_SESSION['checkout_data'] ?? [];
 if (!empty($contact_redisplay)) $d = array_merge($d, $contact_redisplay);
 $page_title = t_or('checkout.title', 'Поръчка', 'Checkout');
-$page_head_extra = '<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/intl-tel-input@23/build/css/intlTelInput.min.css"><style>@media(max-width:640px){table{display:block;overflow-x:auto;-webkit-overflow-scrolling:touch;}.checkout-form-row{grid-template-columns:1fr!important;}}.iti{width:100%;}.iti__flag-container+input{width:100%;}</style>';
+$page_head_extra = '<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/intl-tel-input@23/build/css/intlTelInput.min.css"><style>@media(max-width:640px){table{display:block;overflow-x:auto;-webkit-overflow-scrolling:touch;}.checkout-form-row{grid-template-columns:1fr!important;}}.iti{width:100%;}.iti__flag-container+input{width:100%;}@media(max-width:640px){.order-lines th,.order-lines td{padding-left:.4rem!important;padding-right:.4rem!important;}.order-lines th:first-child,.order-lines td:first-child{padding-left:.75rem!important;}.order-lines th:last-child,.order-lines td:last-child{padding-right:.25rem!important;}.order-lines th:last-child{width:44px!important;}.order-lines td:first-child{overflow-wrap:anywhere;hyphens:auto;-webkit-hyphens:auto;}.order-lines tbody td:nth-child(3){font-size:.9rem;white-space:nowrap;}.order-lines input[type=number]{width:52px!important;}.cart-stock-msg,.checkout-stock-msg{white-space:normal!important;}}</style>';
 require $_SERVER['DOCUMENT_ROOT'] . '/templates/header.php';
 
 $cart_info = load_cart_products($cart, $pdo);
@@ -663,7 +663,7 @@ $subtotal  = $cart_info['subtotal'];
       <?php if (array_filter(array_column($cart_info['rows'], 'preorder'))) require $_SERVER['DOCUMENT_ROOT'] . '/templates/preorder-notice.php'; ?>
       <!-- Editable cart summary -->
       <div style="background:#fff;border:1px solid var(--border);border-radius:var(--radius-lg);overflow:hidden;margin-bottom:1.5rem;">
-        <table style="width:100%;border-collapse:collapse;">
+        <table class="order-lines" style="width:100%;border-collapse:collapse;">
           <thead>
             <tr style="background:var(--off-white);">
               <th style="padding:.6rem 1rem;text-align:left;font-size:.72rem;text-transform:uppercase;letter-spacing:.09em;color:var(--text-muted);"><?= h(t_or('checkout.col.product', 'Продукт', 'Product')) ?></th>
@@ -683,14 +683,16 @@ $subtotal  = $cart_info['subtotal'];
                 <?php if (!empty($row['preorder'])) require $_SERVER['DOCUMENT_ROOT'] . '/templates/preorder-line.php'; ?>
               </td>
               <td style="padding:.65rem 1rem;text-align:center;">
+                <?php $_line_name = ($lang === 'bg' ? $p['name_bg'] : ($p['name_en'] ?: $p['name_bg'])) . (!empty($row['variant_label']) ? ' — ' . $row['variant_label'] : ''); /* for screen readers */ ?>
                 <input type="number" name="quantity[<?= $row['cart_index'] ?>]"
                        value="<?= $row['quantity'] ?>" min="1"
+                       aria-label="<?= h(t_or('cart.qty_for', 'Брой: {name}', 'Quantity: {name}', $lang, ['name' => $_line_name])) ?>"
                        data-max="<?= !empty($row['preorder']) ? 999999 : ($p['type'] === 'variant' ? 999 : (int)$p['stock']) ?>"
                        data-price="<?= (float)$p['price_eur'] ?>"
-                       oninput="onStep1QtyChange(this)"
-                       style="width:60px;text-align:center;padding:.3rem .4rem;border:1px solid var(--border);border-radius:4px;font-size:.875rem;">
+                       oninput="onStep1QtyChange(this)" onchange="if (!(this.value >= 1)) { this.value = 1; onStep1QtyChange(this); }"
+                       style="width:60px;text-align:center;padding:.3rem .4rem;border:1px solid var(--border);border-radius:4px;font-size:.875rem;min-height:44px;">
                 <?php if ($p['type'] !== 'variant' && empty($row['preorder'])): ?>
-                <div class="checkout-stock-msg" style="display:none;font-size:.75rem;color:#c0392b;font-weight:600;margin-top:.3rem;white-space:nowrap;">
+                <div class="checkout-stock-msg" role="alert" style="display:none;font-size:.75rem;color:#c0392b;font-weight:600;margin-top:.3rem;white-space:nowrap;">
                   <?= h(t_or('checkout.stock_max', 'Налични: {n} бр.', 'Only {n} available', vars: ['n' => (int)$p['stock']])) ?>
                 </div>
                 <?php endif; ?>
@@ -700,8 +702,8 @@ $subtotal  = $cart_info['subtotal'];
               </td>
               <td style="padding:.65rem 1rem;text-align:center;">
                 <button type="button" onclick="checkoutRemoveItem(<?= $row['cart_index'] ?>)"
-                        style="background:none;border:none;cursor:pointer;color:#c0392b;font-size:1.1rem;padding:0;"
-                        title="<?= h(t_or('checkout.remove', 'Премахни', 'Remove')) ?>" aria-label="<?= h(t_or('checkout.remove', 'Премахни', 'Remove')) ?>"><span aria-hidden="true">✕</span></button>
+                        style="background:none;border:none;cursor:pointer;color:#c0392b;font-size:1.1rem;padding:0;min-width:44px;min-height:44px;"
+                        title="<?= h(t_or('checkout.remove', 'Премахни', 'Remove')) ?>" aria-label="<?= h(t_or('cart.remove_item', 'Премахни: {name}', 'Remove: {name}', $lang, ['name' => $_line_name])) ?>"><span aria-hidden="true">✕</span></button>
               </td>
             </tr>
             <?php endforeach; ?>
@@ -709,7 +711,7 @@ $subtotal  = $cart_info['subtotal'];
           <tfoot>
             <tr style="border-top:2px solid var(--border);background:var(--off-white);">
               <td colspan="3" style="padding:.65rem 1rem;text-align:right;font-weight:700;font-size:.9rem;"><?= h(t_or('checkout.subtotal', 'Сума', 'Subtotal')) ?>:</td>
-              <td style="padding:.65rem 1rem;text-align:right;font-weight:700;color:var(--teal);font-size:.95rem;" id="s1Subtotal">
+              <td style="padding:.65rem 1rem;text-align:right;font-weight:700;color:var(--teal);font-size:.95rem;" id="s1Subtotal" aria-live="polite">
                 <?= (float)$subtotal ?>
               </td>
             </tr>
@@ -810,13 +812,15 @@ $subtotal  = $cart_info['subtotal'];
         var msg = inp.parentNode.querySelector('.checkout-stock-msg');
         if (max && val > max) {
             inp.style.borderColor = '#c0392b';
+            inp.setAttribute('aria-invalid', 'true');
             if (msg) msg.style.display = '';
             return;
         }
         inp.style.borderColor = '';
+        inp.removeAttribute('aria-invalid');
         if (msg) msg.style.display = 'none';
         var qty   = Math.max(1, val);
-        inp.value = qty;
+        if (inp.value !== '') inp.value = qty;   // emptied to type a new number: leave it empty
         var price = parseFloat(inp.dataset.price);
         var lineCells = inp.closest('tr').querySelectorAll('.s1-line');
         if (lineCells.length) lineCells[0].textContent = (qty * price).toFixed(2) + ' €';
@@ -976,7 +980,7 @@ $subtotal  = $cart_info['subtotal'];
       <?php if (array_filter(array_column($cart_info['rows'], 'preorder'))) require $_SERVER['DOCUMENT_ROOT'] . '/templates/preorder-notice.php'; ?>
       <!-- Order summary with editable quantities -->
       <div style="background:#fff;border:1px solid var(--border);border-radius:var(--radius-lg);overflow:hidden;margin-bottom:1.5rem;">
-        <table style="width:100%;border-collapse:collapse;">
+        <table class="order-lines" style="width:100%;border-collapse:collapse;">
           <thead>
             <tr style="background:var(--off-white);">
               <th style="padding:.65rem 1rem;text-align:left;font-size:.72rem;text-transform:uppercase;letter-spacing:.09em;color:var(--text-muted);"><?= h(t_or('checkout.col.product', 'Продукт', 'Product')) ?></th>
@@ -996,14 +1000,16 @@ $subtotal  = $cart_info['subtotal'];
                 <?php if (!empty($row['preorder'])) require $_SERVER['DOCUMENT_ROOT'] . '/templates/preorder-line.php'; ?>
               </td>
               <td style="padding:.75rem 1rem;text-align:center;">
+                <?php $_line_name = ($lang === 'bg' ? $p['name_bg'] : ($p['name_en'] ?: $p['name_bg'])) . (!empty($row['variant_label']) ? ' — ' . $row['variant_label'] : ''); /* for screen readers */ ?>
                 <input type="number" name="quantity[<?= $row['cart_index'] ?>]"
                        value="<?= $row['quantity'] ?>" min="1"
+                       aria-label="<?= h(t_or('cart.qty_for', 'Брой: {name}', 'Quantity: {name}', $lang, ['name' => $_line_name])) ?>"
                        data-max="<?= !empty($row['preorder']) ? 999999 : ($p['type'] === 'variant' ? 999 : (int)$p['stock']) ?>"
                        data-price="<?= (float)$p['price_eur'] ?>"
-                       oninput="onStep3QtyChange(this)"
-                       style="width:60px;text-align:center;padding:.3rem .4rem;border:1px solid var(--border);border-radius:4px;font-size:.875rem;">
+                       oninput="onStep3QtyChange(this)" onchange="if (!(this.value >= 1)) { this.value = 1; onStep3QtyChange(this); }"
+                       style="width:60px;text-align:center;padding:.3rem .4rem;border:1px solid var(--border);border-radius:4px;font-size:.875rem;min-height:44px;">
                 <?php if ($p['type'] !== 'variant' && empty($row['preorder'])): ?>
-                <div class="checkout-stock-msg" style="display:none;font-size:.75rem;color:#c0392b;font-weight:600;margin-top:.3rem;white-space:nowrap;">
+                <div class="checkout-stock-msg" role="alert" style="display:none;font-size:.75rem;color:#c0392b;font-weight:600;margin-top:.3rem;white-space:nowrap;">
                   <?= h(t_or('checkout.stock_max', 'Налични: {n} бр.', 'Only {n} available', vars: ['n' => (int)$p['stock']])) ?>
                 </div>
                 <?php endif; ?>
@@ -1013,8 +1019,8 @@ $subtotal  = $cart_info['subtotal'];
               </td>
               <td style="padding:.75rem 1rem;text-align:center;">
                 <button type="button" onclick="checkoutRemoveItem(<?= $row['cart_index'] ?>)"
-                        style="background:none;border:none;cursor:pointer;color:#c0392b;font-size:1.1rem;padding:0;"
-                        title="<?= h(t_or('checkout.remove', 'Премахни', 'Remove')) ?>" aria-label="<?= h(t_or('checkout.remove', 'Премахни', 'Remove')) ?>"><span aria-hidden="true">✕</span></button>
+                        style="background:none;border:none;cursor:pointer;color:#c0392b;font-size:1.1rem;padding:0;min-width:44px;min-height:44px;"
+                        title="<?= h(t_or('checkout.remove', 'Премахни', 'Remove')) ?>" aria-label="<?= h(t_or('cart.remove_item', 'Премахни: {name}', 'Remove: {name}', $lang, ['name' => $_line_name])) ?>"><span aria-hidden="true">✕</span></button>
               </td>
             </tr>
             <?php endforeach; ?>
@@ -1028,7 +1034,7 @@ $subtotal  = $cart_info['subtotal'];
             </tr>
             <tr style="border-top:2px solid var(--border);background:var(--off-white);">
               <td colspan="3" style="padding:.75rem 1rem;text-align:right;font-weight:700;"><?= h(t_or('checkout.total', 'Общо', 'Total')) ?>:</td>
-              <td style="padding:.75rem 1rem;text-align:right;font-weight:700;color:var(--teal);font-size:1.1rem;" id="summaryTotal">
+              <td style="padding:.75rem 1rem;text-align:right;font-weight:700;color:var(--teal);font-size:1.1rem;" id="summaryTotal" aria-live="polite">
                 <?= (float)$total ?>
               </td>
             </tr>
@@ -1173,13 +1179,15 @@ $subtotal  = $cart_info['subtotal'];
         var msg = inp.parentNode.querySelector('.checkout-stock-msg');
         if (max && val > max) {
             inp.style.borderColor = '#c0392b';
+            inp.setAttribute('aria-invalid', 'true');
             if (msg) msg.style.display = '';
             return;
         }
         inp.style.borderColor = '';
+        inp.removeAttribute('aria-invalid');
         if (msg) msg.style.display = 'none';
         var qty   = Math.max(1, val);
-        inp.value = qty;
+        if (inp.value !== '') inp.value = qty;   // emptied to type a new number: leave it empty
         var price = parseFloat(inp.dataset.price);
         inp.closest('tr').querySelector('.s3-line').textContent = (qty * price).toFixed(2) + ' €';
         var donation = parseFloat(document.getElementById('donationAmountHidden').value) || 0;

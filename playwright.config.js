@@ -20,7 +20,7 @@ module.exports = defineConfig({
     {
       name: 'mobile',
       use: { ...devices['Pixel 5'] },
-      testMatch: ['checkout.spec.js', 'mobile-layout.spec.js', 'donation-tiles.spec.js'],
+      testMatch: ['checkout.spec.js', 'mobile-layout.spec.js', 'donation-tiles.spec.js', 'cart-a11y.spec.js'],
     },
   ],
   // Start a local PHP server before running tests

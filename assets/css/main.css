@@ -22,7 +22,7 @@
 
   /* Semantic */
   --link:        #dd77a1;
-  --focus:       #84c340;
+  --focus:       var(--teal);   /* the outline on whatever has the focus; blocks with a teal background set it to white */
   --amber:       #e8a020;
 
   /* Typography */
@@ -74,12 +74,16 @@ a { color: var(--teal); text-decoration: none; transition: color var(--transitio
 a:hover { color: var(--teal-dark); }
 a:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--radius); }
 
-/* Focus ring on dark/teal backgrounds */
+/* Focus ring on dark/teal backgrounds. Not the shop button in the menu: it is
+   teal itself, but its ring is drawn around it, on the white header. */
+.site-footer,
+.header-top,
+.section--teal { --focus: var(--white); }
+.newsletter-banner { --focus: var(--newsletter-fg, #fff); }
 .site-footer a:focus-visible,
 .site-footer button:focus-visible,
 .header-top a:focus-visible,
-.admin-sidebar a:focus-visible,
-.nav-cta a:focus-visible {
+.admin-sidebar a:focus-visible {
   outline-color: var(--white);
 }
 
@@ -810,9 +814,9 @@ select {
 }
 
 input:focus, textarea:focus, select:focus {
-  outline: none;
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
   border-color: var(--teal);
-  box-shadow: 0 0 0 3px rgba(3, 135, 165, 0.12);
 }
 
 textarea { min-height: 140px; resize: vertical; }

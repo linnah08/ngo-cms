@@ -75,5 +75,8 @@ if ($capped) {
     flash_set('error', $msg);
 }
 
-header('Location: ' . shop_path('cart', $lang));
+// „Продължи към поръчка“ pressed with an unsaved quantity: on to the checkout,
+// unless something was adjusted — the buyer sees that in the cart first.
+$to_checkout = !$capped && $new_cart && ($_POST['next'] ?? '') === 'checkout';
+header('Location: ' . shop_path($to_checkout ? 'checkout' : 'cart', $lang));
 exit;

@@ -203,6 +203,8 @@
   "cart.err.no_more_stock": "Няма повече налични бройки за този артикул.",
   "cart.err.capped": "Налични са само {n} бр. — количеството е коригирано.",
   "cart.added": "Добавено в количката!",
+  "cart.qty_for": "Брой: {name}",
+  "cart.remove_item": "Премахни: {name}",
   "cart.err.quantities_adjusted": "Количествата са коригирани според наличността.",
   "nav.cart_one": "Количка, 1 артикул",
   "nav.cart_count": "Количка, {n} артикула",

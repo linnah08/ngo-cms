@@ -20,7 +20,7 @@ if (empty($cart)) {
 }
 
 $page_title = $lang === 'bg' ? 'Количка' : 'Cart';
-$page_head_extra = '<style>@media(max-width:640px){table{display:block;overflow-x:auto;-webkit-overflow-scrolling:touch;}}</style>';
+$page_head_extra = '<style>@media(max-width:640px){table{display:block;overflow-x:auto;-webkit-overflow-scrolling:touch;}}@media(max-width:640px){.order-lines th,.order-lines td{padding-left:.4rem!important;padding-right:.4rem!important;}.order-lines th:first-child,.order-lines td:first-child{padding-left:.75rem!important;}.order-lines th:last-child,.order-lines td:last-child{padding-right:.25rem!important;}.order-lines th:last-child{width:44px!important;}.order-lines td:first-child{overflow-wrap:anywhere;hyphens:auto;-webkit-hyphens:auto;}.order-lines tbody td:nth-child(3){font-size:.9rem;white-space:nowrap;}.order-lines input[type=number]{width:52px!important;}.cart-stock-msg,.checkout-stock-msg{white-space:normal!important;}}</style>';
 $flash      = flash_get();
 $cart_data = [];
 $subtotal  = 0.0;
@@ -92,8 +92,9 @@ require $_SERVER['DOCUMENT_ROOT'] . '/templates/header.php';
 <section class="section">
   <div class="container" style="max-width:800px;">
 
+    <?php /* Text already on the page is not read out by itself, so the first message takes the focus (script below). */ ?>
     <?php foreach ($flash as $f): ?>
-    <div role="<?= $f['type'] === 'error' ? 'alert' : 'status' ?>" style="padding:.9rem 1.25rem;border-radius:6px;margin-bottom:1.5rem;
+    <div role="<?= $f['type'] === 'error' ? 'alert' : 'status' ?>" tabindex="-1" data-cart-message style="outline-offset:3px;padding:.9rem 1.25rem;border-radius:6px;margin-bottom:1.5rem;
       <?php if ($f['type'] === 'success'): ?>background:#e6f4ea;border:1px solid #a8d5b0;color:#2d6a35;
       <?php elseif ($f['type'] === 'info'): ?>background:#eef4fb;border:1px solid #a9c4e4;color:#1d4a7a;
       <?php else: ?>background:#fdf0ef;border:1px solid #f0c4c0;color:#c0392b;<?php endif; ?>">
@@ -109,11 +110,11 @@ require $_SERVER['DOCUMENT_ROOT'] . '/templates/header.php';
       <input type="hidden" id="removeIndex" name="cart_index" value="">
     </form>
 
-    <form method="POST" action="/cart/update.php">
+    <form method="POST" action="/cart/update.php" id="cartForm">
       <?= csrf_field() ?>
       <input type="hidden" name="_lang" value="<?= h($lang) ?>">
       <div style="background:#fff;border:1px solid var(--border);border-radius:var(--radius-lg);overflow:hidden;margin-bottom:1.5rem;">
-        <table style="width:100%;border-collapse:collapse;">
+        <table class="order-lines" style="width:100%;border-collapse:collapse;">
           <thead>
             <tr style="background:var(--off-white);">
               <th style="padding:.65rem 1rem;text-align:left;font-size:.72rem;text-transform:uppercase;letter-spacing:.09em;color:var(--text-muted);"><?= $lang === 'bg' ? 'Продукт' : 'Product' ?></th>
@@ -124,6 +125,7 @@ require $_SERVER['DOCUMENT_ROOT'] . '/templates/header.php';
           </thead>
           <tbody>
             <?php foreach ($cart_data as $ri => $row): $p = $row['product']; ?>
+            <?php $_line_name = ($lang === 'bg' ? $p['name_bg'] : ($p['name_en'] ?: $p['name_bg'])) . (!empty($row['variant_label']) ? ' — ' . $row['variant_label'] : ''); /* for screen readers */ ?>
             <tr style="border-top:1px solid var(--border);">
               <td style="padding:.75rem 1rem;vertical-align:middle;">
                 <div style="display:flex;align-items:center;gap:1rem;">
@@ -202,12 +204,14 @@ require $_SERVER['DOCUMENT_ROOT'] . '/templates/header.php';
               <td style="padding:.75rem 1rem;text-align:center;vertical-align:middle;">
                 <input type="number" name="quantity[<?= $ri ?>]"
                        value="<?= $row['quantity'] ?>"
+                       id="cartQty<?= (int) $ri ?>"
+                       aria-label="<?= h(t_or('cart.qty_for', 'Брой: {name}', 'Quantity: {name}', $lang, ['name' => $_line_name])) ?>"
                        min="1"
                        data-max="<?= !empty($row['preorder']) ? 999999 : $stock_max ?>"
-                       style="width:60px;text-align:center;padding:.35rem .5rem;border:1px solid var(--border);border-radius:4px;font-size:.9rem;"
-                       oninput="cartQtyInput(this)">
+                       style="width:60px;text-align:center;padding:.35rem .5rem;border:1px solid var(--border);border-radius:4px;font-size:.9rem;min-height:44px;"
+                       oninput="cartQtyCheck(this)" onchange="cartQtyDone(this)">
                 <?php if (empty($row['preorder'])): ?>
-                <div class="cart-stock-msg" style="display:none;font-size:.75rem;color:#c0392b;font-weight:600;margin-top:.3rem;white-space:nowrap;">
+                <div class="cart-stock-msg" role="alert" style="display:none;font-size:.75rem;color:#c0392b;font-weight:600;margin-top:.3rem;white-space:nowrap;">
                   <?= $lang === 'bg' ? "Налични: {$stock_max} бр." : "Only {$stock_max} available" ?>
                 </div>
                 <?php endif; ?>
@@ -217,9 +221,9 @@ require $_SERVER['DOCUMENT_ROOT'] . '/templates/header.php';
               </td>
               <td style="padding:.75rem 1rem;text-align:center;vertical-align:middle;">
                 <button type="button" onclick="removeItem(<?= $ri ?>)"
-                        style="background:none;border:none;cursor:pointer;color:#c0392b;font-size:1.1rem;padding:0;"
+                        style="background:none;border:none;cursor:pointer;color:#c0392b;font-size:1.1rem;padding:0;min-width:44px;min-height:44px;"
                         title="<?= $lang === 'bg' ? 'Премахни' : 'Remove' ?>"
-                        aria-label="<?= $lang === 'bg' ? 'Премахни' : 'Remove' ?>"><span aria-hidden="true">✕</span></button>
+                        aria-label="<?= h(t_or('cart.remove_item', 'Премахни: {name}', 'Remove: {name}', $lang, ['name' => $_line_name])) ?>"><span aria-hidden="true">✕</span></button>
               </td>
             </tr>
             <?php endforeach; ?>
@@ -246,30 +250,75 @@ require $_SERVER['DOCUMENT_ROOT'] . '/templates/header.php';
 
     <script>
     function removeItem(cartIndex) {
+        // No save on the way out: the line numbers change with the removal.
+        clearTimeout(cartSaveTimer);
+        cartLeaving = true;
         document.getElementById('removeIndex').value = cartIndex;
         document.getElementById('removeForm').submit();
     }
-    function cartQtyInput(el) {
-        var max = parseInt(el.dataset.max, 10);
-        var val = parseInt(el.value, 10);
-        var msg = el.parentNode.querySelector('.cart-stock-msg');
-        if (val > max) {
-            el.style.borderColor = '#c0392b';
-            if (msg) msg.style.display = 'block';
-        } else {
-            el.style.borderColor = '';
-            if (msg) msg.style.display = 'none';
-            el.form.submit();
-        }
+    // While typing: only says when there isn't that much. True when the number is fine.
+    function cartQtyCheck(el) {
+        var over = parseInt(el.value, 10) > parseInt(el.dataset.max, 10);
+        var msg  = el.parentNode.querySelector('.cart-stock-msg');
+        el.style.borderColor = over ? '#c0392b' : '';
+        if (over) el.setAttribute('aria-invalid', 'true'); else el.removeAttribute('aria-invalid');
+        if (msg) msg.style.display = over ? 'block' : 'none';
+        return !over;
     }
+    // Finished (left the field, Enter, an arrow): saved, with a short wait so that
+    // several arrow presses are one save.
+    var cartSaveTimer = null, cartLeaving = false;
+    function cartQtyDone(el) {
+        if (!(parseInt(el.value, 10) >= 1)) el.value = 1;
+        clearTimeout(cartSaveTimer);
+        if (cartQtyCheck(el) && cartUnsaved()) cartSaveTimer = setTimeout(cartSave, 600);
+    }
+    function cartUnsaved() {
+        return Array.prototype.some.call(document.querySelectorAll('#cartForm input[type="number"]'),
+            function (i) { return i.value !== i.defaultValue; });
+    }
+    function cartSave() {
+        cartLeaving = true;
+        // The page reloads: remember where the buyer was, so the keyboard stays there.
+        try { sessionStorage.setItem('cartFocus', document.activeElement && document.activeElement.id || ''); } catch (e) {}
+        document.getElementById('cartForm').submit();
+    }
+    // Leaving for another page right after typing: save on the way out.
+    window.addEventListener('pagehide', function () {
+        if (cartLeaving || !cartUnsaved() || !navigator.sendBeacon) return;
+        navigator.sendBeacon('/cart/update.php', new FormData(document.getElementById('cartForm')));
+    });
+    // Back button: the browser may bring the page back as it was left.
+    window.addEventListener('pageshow', function (e) { if (e.persisted) location.reload(); });
+    (function () {
+        var id = '', message = document.querySelector('[data-cart-message]');
+        try { id = sessionStorage.getItem('cartFocus') || ''; sessionStorage.removeItem('cartFocus'); } catch (e) {}
+        var to = message || (id && document.getElementById(id));
+        if (to) to.focus();
+    })();
     </script>
 
     <?php if (array_filter(array_column($cart_data, 'preorder'))) require $_SERVER['DOCUMENT_ROOT'] . '/templates/preorder-notice.php'; ?>
     <div style="text-align:right;">
-      <a href="<?= h(shop_path('checkout', $lang)) ?>" class="btn btn--primary" style="padding:.9rem 2rem;font-size:1rem;">
+      <a href="<?= h(shop_path('checkout', $lang)) ?>" id="cartCheckout" class="btn btn--primary" style="padding:.9rem 2rem;font-size:1rem;">
         <?= $lang === 'bg' ? 'Продължи към поръчка →' : 'Proceed to checkout →' ?>
       </a>
     </div>
+    <script>
+    // A quantity typed but not saved yet: save it first, then on to the checkout
+    // (cart/update.php) — or back here, with a message, if there isn't that much.
+    document.getElementById('cartCheckout').addEventListener('click', function (e) {
+        if (!cartUnsaved() || e.ctrlKey || e.metaKey || e.shiftKey) return;
+        e.preventDefault();
+        clearTimeout(cartSaveTimer);
+        cartLeaving = true;
+        var next = document.createElement('input');
+        next.type = 'hidden'; next.name = 'next'; next.value = 'checkout';
+        var form = document.getElementById('cartForm');
+        form.appendChild(next);
+        form.submit();
+    });
+    </script>
 
   </div>
 </section>

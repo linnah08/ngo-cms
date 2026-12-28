@@ -755,7 +755,7 @@ $_shop_header_done = $_shop_header_file !== null && site_extension_render($_shop
 
 <?php foreach ($flash as $f): ?>
 <div class="container" style="margin-top:1.5rem;">
-  <div style="padding:.9rem 1.25rem;border-radius:6px;
+  <div role="<?= $f['type'] === 'success' ? 'status' : 'alert' ?>" style="padding:.9rem 1.25rem;border-radius:6px;
     <?= $f['type'] === 'success' ? 'background:#e6f4ea;border:1px solid #a8d5b0;color:#2d6a35;' : 'background:#fdf0ef;border:1px solid #f0c4c0;color:#c0392b;' ?>">
     <?= h($f['message']) ?>
   </div>

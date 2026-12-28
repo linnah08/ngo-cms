@@ -141,7 +141,7 @@ require $_SERVER['DOCUMENT_ROOT'] . '/templates/header.php';
 .form-field{margin-bottom:1rem;}
 .form-field label{display:block;font-weight:600;font-size:.88rem;margin-bottom:.35rem;}
 .form-field input,.form-field textarea{width:100%;padding:.6rem .75rem;border:1px solid #d1d5db;border-radius:6px;font-size:.92rem;font-family:inherit;}
-.form-field input:focus,.form-field textarea:focus{outline:none;border-color:var(--teal,#1b998b);box-shadow:0 0 0 3px rgba(27,153,139,.15);}
+.form-field input:focus,.form-field textarea:focus{outline:2px solid var(--teal,#1b998b);outline-offset:2px;border-color:var(--teal,#1b998b);}
 .budget-table{width:100%;border-collapse:collapse;margin:1.25rem 0;}
 .budget-table td{padding:.6rem .75rem;font-size:.92rem;border-top:1px solid #e8ddd5;}
 .budget-table td:last-child{text-align:right;font-weight:600;}

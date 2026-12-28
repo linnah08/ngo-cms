@@ -240,6 +240,8 @@ if ($redirect_param === 'product') {
     }
     header('Location: ' . $back);
 } else {
+    // The cart says it too (cart/index.php): from a product card the buyer lands there.
+    if ($actually_added) flash_set('success', t_or('cart.added', 'Добавено в количката!', 'Added to cart!', $lang));
     header('Location: ' . shop_path('cart', $lang) . '?gads=atc');
 }
 exit;
